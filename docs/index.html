@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Travel Planner · CS 188</title>
+<meta name="description" content="A group travel planner that turns competing preferences into small choices and an editable itinerary.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#1b2a3a; --soft:#4a5a6b; --muted:#7a8794; --paper:#fbf8f3; --card:#ffffff;
+    --line:#e4ddd2; --accent:#d9643f; --accent-soft:#fbe9e2; --blue:#3d5a80; --blue-soft:#e6edf5;
+    --good:#2f7d5b; --good-soft:#e3f2ea; --warn:#a8670b; --warn-soft:#fdf1dc;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--paper);color:var(--ink);font:17px/1.6 Inter,system-ui,sans-serif}
+  a{color:var(--blue)}
+  img{max-width:100%;display:block}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+
+  /* nav */
+  nav{position:sticky;top:0;z-index:10;background:rgba(251,248,243,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+  nav .wrap{display:flex;align-items:center;gap:20px;height:56px;overflow-x:auto}
+  nav .brand{font-family:Fraunces,serif;font-weight:700;white-space:nowrap}
+  nav a{color:var(--soft);text-decoration:none;font-size:14px;white-space:nowrap}
+  nav a:hover{color:var(--ink)}
+
+  /* hero */
+  header{padding:88px 0 64px}
+  .eyebrow{color:var(--accent);font-weight:600;font-size:13px;letter-spacing:.08em;text-transform:uppercase}
+  h1,h2,h3{font-family:Fraunces,serif;line-height:1.15;margin:0}
+  h1{font-size:clamp(40px,6vw,64px);margin:12px 0 20px;max-width:16ch}
+  h2{font-size:36px;margin:8px 0 16px}
+  h3{font-size:22px;margin:0 0 8px}
+  .lead{font-size:20px;color:var(--soft);max-width:60ch}
+  .team{margin-top:28px;color:var(--muted);font-size:15px}
+  .cta{display:inline-block;margin-top:28px;background:var(--ink);color:var(--paper);padding:12px 20px;border-radius:999px;text-decoration:none;font-weight:600}
+
+  section{padding:72px 0;border-top:1px solid var(--line)}
+  .intro{color:var(--soft);max-width:65ch;margin-bottom:32px}
+
+  /* problem */
+  .statement{background:var(--card);border:1px solid var(--line);border-left:6px solid var(--accent);border-radius:12px;padding:28px 32px;font-family:Fraunces,serif;font-size:26px;line-height:1.35}
+  .insight{margin-top:20px;background:var(--blue-soft);border-radius:12px;padding:22px 28px}
+  .insight b{color:var(--blue)}
+
+  /* grids & cards */
+  .grid{display:grid;gap:20px}
+  .g2{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+  .g3{grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px}
+  .card p{margin:6px 0 0;color:var(--soft)}
+  .stat{font-family:Fraunces,serif;font-size:44px;font-weight:700;color:var(--accent);line-height:1}
+  .tag{display:inline-block;font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px;background:var(--blue-soft);color:var(--blue);margin:0 4px 4px 0}
+
+  /* quotes */
+  blockquote{margin:0;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px 24px;position:relative}
+  blockquote p{margin:0;font-family:Fraunces,serif;font-size:19px;line-height:1.4}
+  blockquote p::before{content:"“";color:var(--accent);font-size:40px;line-height:0;vertical-align:-14px;margin-right:2px}
+  blockquote footer{margin-top:12px;font-size:14px;color:var(--muted)}
+  blockquote .theme{display:block;font-size:12px;font-weight:600;color:var(--accent);text-transform:uppercase;letter-spacing:.06em;margin-bottom:8px}
+
+  /* figures / placeholders */
+  figure{margin:0}
+  figure img{border-radius:12px;border:1px solid var(--line);background:var(--card);width:100%;aspect-ratio:4/3;object-fit:contain}
+  figcaption{font-size:14px;color:var(--muted);margin-top:8px}
+  .placeholder{border:2px dashed var(--line);border-radius:12px;aspect-ratio:4/3;display:flex;align-items:center;justify-content:center;text-align:center;color:var(--muted);font-size:14px;padding:16px;background:#fff}
+
+  /* prototypes */
+  .proto{position:relative}
+  .proto.chosen{border:2px solid var(--good);box-shadow:0 6px 24px rgba(47,125,91,.12)}
+  .badge{position:absolute;top:-12px;right:16px;background:var(--good);color:#fff;font-size:12px;font-weight:700;padding:4px 12px;border-radius:999px}
+  .proto h3{margin-top:14px}
+  .proto ul{margin:10px 0 0;padding-left:18px;color:var(--soft);font-size:15px}
+  .why{margin-top:28px;background:var(--good-soft);border-radius:14px;padding:24px 28px}
+  .why h3{color:var(--good)}
+
+  /* goals */
+  .goal{display:grid;grid-template-columns:1fr 1fr;gap:0;overflow:hidden;padding:0}
+  .goal > div{padding:24px}
+  .goal .does{background:var(--good-soft)}
+  .goal .gap{background:var(--warn-soft)}
+  .goal h4{margin:0 0 8px;font-size:13px;text-transform:uppercase;letter-spacing:.06em}
+  .goal .does h4{color:var(--good)} .goal .gap h4{color:var(--warn)}
+  .goal ul{margin:0;padding-left:18px;font-size:15px;color:var(--soft)}
+  .goal-head{padding:22px 24px;border-bottom:1px solid var(--line);grid-column:1/-1}
+  .goal-head p{margin:6px 0 0;color:var(--soft)}
+  @media (max-width:720px){.goal{grid-template-columns:1fr}}
+
+  /* video */
+  .video{position:relative;padding-top:56.25%;border-radius:14px;overflow:hidden;background:#000}
+  .video iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+
+  /* table */
+  table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;font-size:15px}
+  th,td{text-align:left;padding:14px 16px;border-bottom:1px solid var(--line);vertical-align:top}
+  th{background:#f3eee6;font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--soft)}
+  tr:last-child td{border-bottom:none}
+
+  .todo{background:#fff6c7;outline:1px dashed #d4b400;padding:0 4px;border-radius:4px}
+
+  footer.site{padding:48px 0 64px;border-top:1px solid var(--line);color:var(--muted);font-size:14px}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <span class="brand">Travel Planner</span>
+    <a href="#problem">Problem</a>
+    <a href="#research">Research</a>
+    <a href="#sketches">Sketches</a>
+    <a href="#prototypes">Prototypes</a>
+    <a href="#goals">Design Goals</a>
+    <a href="#demo">Demo</a>
+    <a href="#testing">Usability Tests</a>
+  </div>
+</nav>
+
+<header>
+  <div class="wrap">
+    <div class="eyebrow">CS 188 · Fall 2026 · Team CurryRice</div>
+    <h1>Plan a trip the whole group agrees on.</h1>
+    <p class="lead">A travel planner that narrows the options using every member's must-dos and preferences, turns trade-offs into small choices/suggestions, and keeps the itinerary editable for when plans suddenly change.</p>
+    <p class="team"><strong>Venkata Siddharth Tangirala · Kim Minjun · Riley Yuan</strong></p>
+    <a class="cta" href="#demo">Watch the demo</a>
+  </div>
+</header>
+
+<!-- PROBLEM -->
+<section id="problem">
+  <div class="wrap">
+    <div class="eyebrow">Problem Statement</div>
+    <div class="statement">Travelers want to plan trips that satisfy the entire travel party, but struggle to prioritize competing preferences and balance an overwhelming number of options.</div>
+  </div>
+</section>
+
+<!-- RESEARCH -->
+<section id="research">
+  <div class="wrap">
+    <div class="eyebrow">User Research</div>
+    <h2>Who we talked to</h2>
+    <p class="intro">We interviewed young adult frequent travelers who plan solo and group trips across Europe, North America and Asia. The chosen interviewees represent different roles in planning: the main group planner, the person who goes along, budget travelers, families and frequent AI users.</p>
+
+    <h3 style="margin-top:40px">Methods</h3>
+    <div class="grid g2" style="margin-top:12px">
+      <div class="card"><span class="tag">Semi-structured</span><p>Asked participants to walk us through their most recent trip end to end, covering anchors, flight/hotel bookings, group coordination, on-trip changes and AI use.</p></div>
+      <div class="card"><span class="tag">Reflection</span><p>One participant was mid-trip in Paris and we asked them to reflect on real-time problems, especially unexpected closing hours, long lines, and AI bookings that ignored her daily rhythm.</p></div>
+      <div class="card"><span class="tag">Think-aloud</span><p>Asked a participant to plan an upcoming trip from scratch while we observed what they decided first or prioritized and where they had issues.</p></div>
+    </div>
+
+    <h3 style="margin-top:40px">What they told us</h3>
+    <div class="grid g2" style="margin-top:12px">
+      <blockquote>
+        <span class="theme">AI without context</span>
+        <p>The agent doesn’t know my personal daily rhythm...it just guesses and books random time slots.</p>
+        <footer>Bomin</footer>
+      </blockquote>
+      <blockquote>
+        <span class="theme">Decisions depend on each other</span>
+        <p>To book a place to stay, you first need to know what areas you’ll be visiting, which creates a chicken-and-egg problem.</p>
+        <footer>Bomin and Yoonseo</footer>
+      </blockquote>
+      <blockquote>
+        <span class="theme">Group conflict</span>
+        <p>It [perfect planning tool] would let my friends vote… instead of just twenty minutes just straight arguing in the group chat.</p>
+        <footer>Arnex</footer>
+      </blockquote>
+      <blockquote>
+        <span class="theme">Trade-offs</span>
+        <p>Hotels and accommodations are the biggest worries for trips (finding a good one, fight between cost and time).</p>
+        <footer>Anirudh, group trip planner</footer>
+      </blockquote>
+      <blockquote>
+        <span class="theme">Trust needs sources</span>
+        <p>I can see exactly where the source is and where this information is coming from.</p>
+        <footer>Ambika, on what makes AI output trustworthy</footer>
+      </blockquote>
+      <blockquote>
+        <span class="theme">AI output gets redone</span>
+        <p>I thought it [ChatGPT] was really convenient, but in the end, I would put it back into my own spreadsheet.</p>
+        <footer>Jeremiah, on planning with ChatGPT</footer>
+      </blockquote>
+    </div>
+
+    <h3 style="margin-top:40px">What guided our application</h3>
+    <div class="grid g3" style="margin-top:12px">
+      <div class="card"><h3 style="font-size:18px">Travelers know their anchors</h3><p>Almost everyone started from one to four must-dos: a concert, the Louvre, etc. We originally assumed people didn’t know what they wanted.</p></div>
+      <div class="card"><h3 style="font-size:18px">Comparing is the big issue</h3><p>Participants decided easily between two options and stalled when struck with multiple at once. We figured out that the hard part is prioritizing the options and not finding them.</p></div>
+      <div class="card"><h3 style="font-size:18px">Plans can fall apart mid-trip</h3><p>Anirudh’s group was too tired for day 2; Yena overslept and missed the Louvre. The formulated plan has to be easy to change/edit, not just have a one-and-done itinerary.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- PROTOTYPES -->
+<section id="prototypes">
+  <div class="wrap">
+    <div class="eyebrow">Parallel prototypes</div>
+  </div>
+</section>
+
+<!-- DESIGN GOALS -->
+<section id="goals">
+  <div class="wrap">
+    <div class="eyebrow">Design Goals</div>
+
+    <div class="grid" style="gap:24px">
+      <div class="card goal">
+        <div class="goal-head">
+          <h3>Make travel options easier to compare</h3>
+          <p>Help travelers compare a manageable number of options, with clear explanations of differences in cost, location, travel time and fit with their priorities.</p>
+        </div>
+        <div class="does">
+          <h4>How the system reflects it</h4>
+          <ul>
+            <li>A short, filtered list of suggested places with reasons, cost and duration</li>
+            <li>Real street routes and travel time per day on the map</li>
+            <li>Warnings when stops are too close together to travel between</li>
+            <li>Price ranges and source links on each stop</li>
+          </ul>
+        </div>
+        <div class="gap">
+          <h4>Missing pieces</h4>
+          <ul>
+            <li>Choices don’t show their combined effect on itinerary. For example, adding a certain stop costing 30 min of additional travel for a specific day.</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="card goal">
+        <div class="goal-head">
+          <h3>Make group preferences and trade-offs visible</h3>
+          <p>Help travelers see shared priorities and conflicts, and how choices affect each member.</p>
+        </div>
+        <div class="does">
+          <h4>How the system reflects it</h4>
+          <ul>
+            <li>The group panel merges every member’s profile and lists conflicts openly (budget, pace, hours)</li>
+            <li>Trip-only overrides change the plan without editing anyone’s profile/preferences</li>
+            <li>Anchors are locked, so no one’s must-do is moved silently</li>
+            <li>Every AI change is a preview the group accepts or reverts</li>
+          </ul>
+        </div>
+        <div class="gap">
+          <h4>Missing pieces</h4>
+          <ul>
+            <li>Conflicts are resolved by fixed rules (lowest budget, most relaxed pace) instead of member voting</li>
+            <li>Suggested places don’t show which members each one suits</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- DEMO -->
+<section id="demo">
+  <div class="wrap">
+    <div class="eyebrow">Demo</div>
+    <h2>Eunice plans a Paris trip with her friends</h2>
+    <!-- Add demo video after filming -->
+    <p style="margin-top:16px;font-size:15px;color:var(--muted)">Code: <a href="https://github.com/ucla-cs188-fall26/travel-planner">github.com/ucla-cs188-fall26/travel-planner</a></p>
+  </div>
+</section>
+
+<!-- TESTING -->
+<section id="testing">
+  <div class="wrap">
+    <div class="eyebrow">Usability testing</div>
+    <h2>What we learned from cognitive walkthroughs</h2>
+
+    <h3 style="margin-top:40px">What we would build next</h3>
+    <div class="grid g3" style="margin-top:12px">
+      <div class="card"><h3 style="font-size:18px">Group voting</h3><p>Let members vote on conflicts instead of resolving them by fixed rules.</p></div>
+      <div class="card"><h3 style="font-size:18px">Show consequences</h3><p>Show each choice’s effect on budget, travel time and the rest of the day before picking.</p></div>
+      <div class="card"><h3 style="font-size:18px">Saved places</h3><p>Import places travelers already saved on Google Maps as candidates and anchors.</p></div>
+      <div class="card"><h3 style="font-size:18px">Export itinerary</h3><p>Let members export scheduled itinerary to Google Calendar and/or Maps.</p></div>
+    </div>
+  </div>
+</section>
+
+<footer class="site">
+  <div class="wrap">CurryRice · Venkata Siddharth Tangirala, Kim Minjun, Riley Yuan · CS 188, UCLA, Fall 2026</div>
+</footer>
+
+</body>
+</html>
