@@ -56,19 +56,42 @@ export class CalendarPanel {
     return Array.isArray(warnings) ? warnings.filter((w): w is string => typeof w === 'string') : [];
   });
 
-  // Stops - calendar events (recomputes when stops, selection or preview change)
+  // Stops the planner moved or added in the pending preview
+  private changedIds = computed(() => {
+    const p = this.store.preview(), t = this.store.activeTrip();
+    if (!p || !t) return new Set<string>();
+    const before = new Map(t.stops.map(s => [s.id, s]));
+    return new Set(p.stops
+      .filter(s => { const b = before.get(s.id); return !b || b.start !== s.start || b.end !== s.end; })
+      .map(s => s.id));
+  });
+
+  // Stops - calendar events; during a preview, moved stops are highlighted and their old times shown faintly
   private events = computed(() => {
     const previewing = !!this.store.preview();
+    const changed = this.changedIds();
+    const saved = new Map((this.store.activeTrip()?.stops ?? []).map(s => [s.id, s]));
     const sel = this.store.selectedStopId();
-    return this.store.stops().map(s => ({
+
+    const events: any[] = this.store.stops().map(s => ({
       id: s.id,
-      title: s.locked ? `🔒 ${s.title}` : s.title,  // Lock icon marks anchors
+      title: (changed.has(s.id) ? '↻ ' : '') + (s.locked ? `🔒 ${s.title}` : s.title),
       start: s.start,
       end: s.end,
       editable: !s.locked && !previewing && !this.store.loading(),
       color: CATEGORY_COLORS[s.category] ?? '#3d5a80',
-      className: [s.id === sel ? 'is-selected' : '', previewing ? 'is-preview' : ''].join(' ').trim(),
+      className: [
+        s.id === sel ? 'is-selected' : '',
+        previewing ? (changed.has(s.id) ? 'is-preview-changed' : 'is-preview-dim') : '',
+      ].join(' ').trim(),
     }));
+
+    // Faint "was here" blocks at the old times of moved stops
+    for (const id of changed) {
+      const old = saved.get(id);
+      if (old) events.push({ id: `was-${id}`, start: old.start, end: old.end, display: 'background', color: '#9aa5b1' });
+    }
+    return events;
   });
 
   // Shades the hours outside the group's active hours

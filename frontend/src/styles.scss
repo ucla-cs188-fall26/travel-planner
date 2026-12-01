@@ -38,4 +38,5 @@ body {
 }
 
 .fc .is-selected { outline: 2px solid #000; outline-offset: -2px; } // Stop highlighted from the map or a click
-.fc .is-preview  { opacity: .75; border: 2px dashed #333 !important; } // LLM-proposed stops awaiting Accept/Revert
+.fc .is-preview-changed { outline: 2px dashed #d9643f; outline-offset: -2px; }   // moved by the planner
+.fc .is-preview-dim     { opacity: .45; }                                       // unchanged during preview
