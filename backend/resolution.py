@@ -1,19 +1,3 @@
-"""Step 6.1: turn a solver conflict into a two-option choice the group settles.
-
-RILEY OWNS THIS FILE.
-
-When the Z3 solver can't satisfy every hard constraint, it reports which ones
-clash (PlanningError.details). This module:
-  1. proposes concrete fixes (raise the budget, extend the day, skip a place...),
-  2. TESTS each fix with the real solver, keeping only ones that work,
-  3. picks two that settle the conflict in different ways,
-  4. shows them as a comparison card (Qwen only writes the wording),
-  5. when someone taps "I pick: ...", records the group's decision in
-     trip.details['groupDecisions'] and solves again.
-
-Decisions persist in trip.details, so later re-plans keep honoring them.
-Anchors are never offered for removal: anchors outrank preferences.
-"""
 import uuid
 from dataclasses import dataclass, field
 
@@ -32,7 +16,6 @@ TRIAL_TIMEOUT_MS = 2000
 # ---------- Applying the group's decisions before solving ----------
 
 def merged_decisions(old: dict | None, new: dict) -> dict:
-    """Combine a new decision with earlier ones. Skipped places accumulate."""
     result = {**(old or {}), **new}
     if (old or {}).get('skip') or new.get('skip'):
         result['skip'] = sorted(set((old or {}).get('skip', [])) | set(new.get('skip', [])))
@@ -40,12 +23,6 @@ def merged_decisions(old: dict | None, new: dict) -> dict:
 
 
 def apply_decisions(raw: PlanningConstraints, trip: Trip) -> tuple[PlanningConstraints, Trip]:
-    """Make the group's earlier decisions win over profile preferences.
-
-    prepare_constraints narrows the plan to the strictest of the LLM's values and
-    the group's preferences, so a decision is written into BOTH: the raw
-    constraints and trip.overrides (which prepare_constraints applies last).
-    """
     decisions = trip.details.get('groupDecisions') or {}
     if not decisions:
         return raw, trip
@@ -74,7 +51,6 @@ def apply_decisions(raw: PlanningConstraints, trip: Trip) -> tuple[PlanningConst
 
 
 def prepare(raw: PlanningConstraints, trip: Trip, group: GroupPreferences | None) -> PlanningConstraints:
-    """prepare_constraints, with the group's decisions applied first."""
     raw, trip = apply_decisions(raw, trip)
     return prepare_constraints(raw, trip, group)
 
@@ -97,7 +73,6 @@ def _with_decision(trip: Trip, decision: dict) -> Trip:
 
 
 def _trial(raw, trip, group, decision):
-    """Solve with a decision applied. Returns (problem, stops) or None if it still fails."""
     trial_trip = _with_decision(trip, decision)
     try:
         problem = prepare(raw, trial_trip, group)
@@ -108,10 +83,6 @@ def _trial(raw, trip, group, decision):
 
 
 def _min_budget(raw, trip, group, current_cents):
-    """Smallest whole-dollar daily budget that makes the plan work, or None.
-
-    Binary search in whole dollars: `low` always fails, `high` always works.
-    """
     low = (current_cents or 0) // 100
     high = -(-max(current_cents or 0, sum(a.costCents for a in raw.activities)) // 100)
     if _trial(raw, trip, group, {'budgetPerDay': high}) is None:
@@ -133,7 +104,6 @@ def _min_count(raw, trip, group, current):
 
 
 def _covering_hours(problem: PlanningConstraints, activity_id: str) -> dict | None:
-    """Active hours just wide enough to fit this activity's earliest visit window."""
     activity = next((a for a in problem.activities if a.id == activity_id), None)
     if activity is None:
         return None
@@ -148,7 +118,6 @@ def _covering_hours(problem: PlanningConstraints, activity_id: str) -> dict | No
 
 def candidate_options(exc: PlanningError, raw: PlanningConstraints, trip: Trip,
                       group: GroupPreferences | None) -> list[Option]:
-    """Every fix the solver confirms would work, most useful first."""
     try:
         current = prepare(raw, trip, group)
     except PlanningError:
@@ -210,7 +179,6 @@ def candidate_options(exc: PlanningError, raw: PlanningConstraints, trip: Trip,
 
 
 def choose_two(options: list[Option]) -> list[Option] | None:
-    """Two options that settle the conflict in different ways."""
     relax = [o for o in options if o.kind != 'skip']
     skip = [o for o in options if o.kind == 'skip']
     if relax and skip:
@@ -225,7 +193,6 @@ def _member_budget(m):
 
 
 def _suits(option: Option, other: Option, group: GroupPreferences | None) -> list[str]:
-    """Members whose own profile preferences agree with this option."""
     if not group:
         return []
     names = []
@@ -248,7 +215,6 @@ def _suits(option: Option, other: Option, group: GroupPreferences | None) -> lis
 
 
 def _facts(option: Option) -> tuple[str, str, str]:
-    """(cost, travelTime, location) strings for the card, taken from the solved plan."""
     p = option.problem
     cost = f'Up to ${p.dailyBudgetCents / 100:.0f}/person/day' if p.dailyBudgetCents is not None else 'No daily budget cap'
     hours = f'{p.activeHours.start}–{p.activeHours.end} each day, up to {p.maxActivitiesPerDay} places a day'
@@ -265,7 +231,6 @@ class _Wording(BaseModel):
 
 
 def _wording(exc: PlanningError, pair: list[Option]) -> _Wording:
-    """Qwen writes the friendly text; a template is used if Qwen is unavailable."""
     readable = [c for c, d in zip(exc.conflicts, exc.details or [{}] * len(exc.conflicts))
                 if d.get('type') != 'valid']
     fallback = _Wording(
@@ -286,7 +251,6 @@ def _wording(exc: PlanningError, pair: list[Option]) -> _Wording:
 
 def build_comparison(exc: PlanningError, raw: PlanningConstraints, trip: Trip,
                      group: GroupPreferences | None, stage: str):
-    """Returns (reply, comparison, pendingResolution) or None if two working options don't exist."""
     if exc.timeout:
         return None
     pair = choose_two(candidate_options(exc, raw, trip, group))
@@ -308,7 +272,6 @@ def build_comparison(exc: PlanningError, raw: PlanningConstraints, trip: Trip,
 # ---------- Handling "I pick: ..." ----------
 
 def picked_decision(request: ChatRequest):
-    """If this message picks an option from the pending comparison, return (pending, decision)."""
     pending = request.trip.details.get('pendingResolution')
     if not pending or not request.message.startswith(PICK_PREFIX):
         return None

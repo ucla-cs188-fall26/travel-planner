@@ -1,4 +1,3 @@
-"""OpenAI-compatible LLM calls. Credentials stay on the Python server."""
 import json
 import os
 from pathlib import Path
@@ -14,25 +13,38 @@ class LLMError(RuntimeError):
     pass
 
 
+WEB_SEARCH = {
+    'tools': [{'type': 'openrouter:web_search',
+               'parameters': {'engine': 'exa', 'max_results': 5, 'max_total_results': 15}}],
+    'max_tool_calls': 3,
+}
+
+
 def configured() -> bool:
     return bool(os.getenv('API_KEY') and os.getenv('MODEL'))
 
 
-def ask_text(prompt: str, system: str = 'You are a travel planner.') -> str:
+def ask_text(prompt: str, system: str = 'You are a travel planner.', web: bool = False) -> str:
     if not configured():
         raise LLMError('Set API_KEY and MODEL in backend/.env before planning.')
     # Lazy initialization lets health checks and solver tests run without credentials.
     try:
         with OpenAI(api_key=os.environ['API_KEY'], base_url=os.getenv('BASE_URL'),
                     timeout=60.0, max_retries=0) as client:
-            reply = client.chat.completions.create(
-                model=os.environ['MODEL'],
-                messages=[{'role': 'system', 'content': system},
-                          {'role': 'user', 'content': prompt}],
-            )
+            if web:
+                response = client.responses.create(
+                    model=os.environ['MODEL'], instructions=system, input=prompt, extra_body=WEB_SEARCH,
+                )
+                content = response.output_text
+            else:
+                reply = client.chat.completions.create(
+                    model=os.environ['MODEL'],
+                    messages=[{'role': 'system', 'content': system},
+                              {'role': 'user', 'content': prompt}],
+                )
+                content = reply.choices[0].message.content if reply.choices else None
     except OpenAIError as exc:
         raise LLMError('The LLM provider could not complete the request. Check the server credentials/model or retry.') from exc
-    content = reply.choices[0].message.content if reply.choices else None
     if not content:
         raise LLMError('The LLM returned an empty response. Please retry.')
     return content.strip()
@@ -46,11 +58,11 @@ def _clean(text: str) -> str:
     return text.strip()
 
 
-def ask_json(prompt: str, schema: type[BaseModel], retries: int = 1):
+def ask_json(prompt: str, schema: type[BaseModel], retries: int = 1, web: bool = False):
     system = ('Return only valid JSON matching this schema. No markdown or explanation.\n'
               + json.dumps(schema.model_json_schema()))
     for attempt in range(retries + 1):
-        raw = ask_text(prompt, system=system)
+        raw = ask_text(prompt, system=system, web=web)
         try:
             return schema.model_validate_json(_clean(raw))
         except ValidationError as exc:

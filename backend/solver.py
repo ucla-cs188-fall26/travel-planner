@@ -8,8 +8,9 @@ from pydantic import ValidationError
 from .constraints import Hours, PlanningConstraints
 from .schemas import GroupPreferences, Stop, Trip
 
-ESTIMATE_NOTICE = ('Opening hours, activity costs (USD per person), and travel times are LLM estimates, '
-                   'not live verified data. The budget covers scheduled activities only, excluding flights and accommodation.')
+ESTIMATE_NOTICE = ('Opening hours and costs (USD per person) may come from web search and can be wrong or out of date. '
+                   'Places marked unconfirmed, visit durations and travel times are estimates. '
+                   'Check with each venue before you go. The budget covers scheduled activities only, excluding flights and accommodation.')
 
 
 class PlanningError(ValueError):
@@ -273,8 +274,8 @@ def solve(trip: Trip, problem: PlanningConstraints, *, pinned: dict[str, tuple[s
         is_locked = bool(a.fixedStart or a.anchorIndices or (old.get(a.id) and old[a.id].locked))
         result.append(Stop(id=a.id, day=d + 1, title=a.title, start=begin.isoformat(), end=end.isoformat(),
                            place=a.place, category=a.category, locked=is_locked,
-                           priceRange=f'~USD {a.costCents / 100:.2f}/person (estimate)',
-                           notes=' '.join(filter(None, [a.notes, 'Hours, cost and travel time are estimates.']))))
+                           priceRange=f'~USD {a.costCents / 100:.2f}/person',
+                           notes=' '.join(filter(None, [a.notes, 'Check hours and price with the venue. Travel time is an estimate.']))))
     result.sort(key=lambda s: (s.start, s.id))
     if not result:
         raise PlanningError(['No activities could be scheduled. Add feasible activity candidates.'])

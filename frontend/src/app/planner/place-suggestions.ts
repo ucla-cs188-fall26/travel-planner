@@ -10,7 +10,7 @@ import { PlaceSuggestion } from '../core/models';
   template: `
     <section aria-label="Suggested places">
       <div class="heading">More places to explore</div>
-      <p class="intro">Choose places to include alongside your must-dos. Times, prices and availability are estimates.</p>
+      <p class="intro">Choose places to include alongside your must-dos. Hours and prices may be out of date, so check with each venue. Durations are estimates.</p>
       <div class="places">
         @for (place of suggestions(); track place.id) {
           <div class="place" [class.selected]="selected().includes(place.id)">
