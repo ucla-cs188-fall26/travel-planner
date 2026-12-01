@@ -9,16 +9,19 @@ export class TripStore {
   readonly activeTripId = signal<string | null>(null); //currently opened trip in planner
   readonly messages = signal<ChatMessage[]>([]); //chat history
   readonly selectedStopId = signal<string | null>(null); //selected stop on map and calendar
+  readonly selectedDate = signal<string | null>(null); //day picked on the month calendar ('yyyy-MM-dd')
   readonly dayFilter = signal<number | null>(null); //map day filter
   readonly groupPrefs = signal<GroupPreferences | null>(null); //merged group preferences
   readonly pendingQuestion = signal<Question | null>(null); //follow-up question waiting for an answer
   readonly pendingComparison = signal<Comparison | null>(null); //preference comparison waiting for a pick
   readonly loading = signal(false);
 
-  //changes preview shown by LLM before user accepts
+  //changes proposed by the LLM, shown before the user confirms
   readonly preview = signal<{ summary: string; stops: Stop[]; warnings: string[] } | null>(null);
   readonly changeStatus = signal<'idle' | 'pending' | 'error'>('idle')
   readonly changeError = signal<string | null>(null);
+  readonly lastApplied = signal<string | null>(null); //summary of the change just applied, for the Undo bar
+  readonly canUndo = signal(false);
   private snapshotBeforeEdit: Stop[] | null = null;
   private history: Stop[][] = [];
 
@@ -50,13 +53,16 @@ export class TripStore {
     if (this.activeTripId() === id) this.activeTripId.set(null);
   }
 
-  //open current trip selected and reset state from previously selecte trip
+  //open current trip selected and reset state from previously selected trip
   selectTrip(id: string) {
     this.activeTripId.set(id);
     this.selectedStopId.set(null);
+    this.selectedDate.set(null);
     this.dayFilter.set(null);
     this.preview.set(null);
     this.history = [];
+    this.canUndo.set(false);
+    this.lastApplied.set(null);
     this.changeStatus.set('idle');
     this.changeError.set(null);
     this.pendingQuestion.set(null);
@@ -70,11 +76,12 @@ export class TripStore {
   }
 
   // stop actions: itinerary edits with undo feature
-  //replace the itinerary while storing previous stops  
+  //replace the itinerary while storing previous stops
   setStops(stops: Stop[], recordHistory = true) {
     const t = this.activeTrip();
     if (!t) return;
     if (recordHistory) this.history.push(t.stops);
+    this.canUndo.set(this.history.length > 0);
     this.upsertTrip({ ...t, stops });
   }
 
@@ -90,11 +97,14 @@ export class TripStore {
   undo() {
     const prev = this.history.pop();
     if (prev) this.setStops(prev, false);
+    this.canUndo.set(this.history.length > 0);
+    this.lastApplied.set(null);
   }
 
-  //change preview actions: accept/revert
+  //change preview actions: confirm/cancel
   //Show LLM's proposed itinerary without finalizing it
   showPreview(summary: string, stops: Stop[], warnings: string[]) {
+    this.lastApplied.set(null);
     this.preview.set({ summary, stops, warnings });
   }
 
@@ -104,6 +114,7 @@ export class TripStore {
     if (!p) return;
     this.preview.set(null);
     this.setStops(p.stops);
+    this.lastApplied.set(p.summary);
     this.snapshotBeforeEdit = null;
   }
 
@@ -115,6 +126,7 @@ export class TripStore {
   }
 
   clearEditSnapshot() { this.snapshotBeforeEdit = null; } //keep user edit as is when no preview exists
+  dismissApplied() { this.lastApplied.set(null); }
 
   //chat actions
   addMessage(m: ChatMessage) { this.messages.update(l => [...l, m]); }

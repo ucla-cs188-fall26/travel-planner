@@ -1,8 +1,4 @@
-// Include theming for Angular Material with `mat.theme()`.
-// This Sass mixin will define CSS variables that are used for styling Angular Material
-// components according to the Material 3 design spec.
-// Learn more about theming and how to use it for your application's
-// custom components at https://material.angular.dev/guide/theming
+// Global theme: Angular Material base + the app's own design tokens and shared controls.
 @use '@angular/material' as mat;
 
 html {
@@ -10,33 +6,95 @@ html {
   @include mat.theme(
     (
       color: (
-        primary: mat.$azure-palette,
-        tertiary: mat.$blue-palette,
+        primary: mat.$orange-palette,
+        tertiary: mat.$red-palette,
       ),
-      typography: Roboto,
-      density: 0,
+      typography: Inter,
+      density: -1,
     )
   );
 }
 
-body {
-  // Default the application to a light color theme. This can be changed to
-  // `dark` to enable the dark color theme, or to `light dark` to defer to the
-  // user's system settings.
-  color-scheme: light;
-
-  // Set a default background, font and text colors for the application using
-  // Angular Material's system-level CSS variables. Learn more about these
-  // variables at https://material.angular.dev/guide/system-variables
-  background-color: var(--mat-sys-surface);
-  color: var(--mat-sys-on-surface);
-  font: var(--mat-sys-body-medium);
-
-  // Reset the user agent margin.
-  margin: 0;
-  height: 100%;
+// Design theme used by every component
+:root {
+  --bg: #f6f3ed;          // page background
+  --sidebar: #efebe3;     // left sidebar
+  --surface: #fbfaf7;     // main panes
+  --card: #ffffff;
+  --line: #e3ddd2;        // borders
+  --line-soft: #ece7de;
+  --ink: #1d2329;         // main text
+  --ink-2: #4f565e;       // secondary text
+  --muted: #8a8d91; 
+  --accent: #c4502f; 
+  --accent-soft: #f5d9cf; 
+  --accent-faint: #fbebe5;
+  --navy: #1e2a38;   
+  --good: #2f7d5b;
+  --warn: #a8670b;
+  --warn-soft: #fdf1dc;
+  --serif: 'Fraunces', Georgia, serif;
+  --sans: 'Inter', system-ui, sans-serif;
 }
 
-.fc .is-selected { outline: 2px solid #000; outline-offset: -2px; } // Stop highlighted from the map or a click
-.fc .is-preview-changed { outline: 2px dashed #d9643f; outline-offset: -2px; }   // moved by the planner
-.fc .is-preview-dim     { opacity: .45; }                                       // unchanged during preview
+body {
+  color-scheme: light;
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font: 14px/1.5 var(--sans);
+}
+
+h1, h2, h3 { font-family: var(--serif); font-weight: 600; margin: 0; color: var(--ink); }
+
+// Buttons
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 32px; padding: 0 12px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--card); color: var(--ink);
+  font: 500 13px var(--sans); cursor: pointer; white-space: nowrap;
+}
+.btn:hover { background: #f3efe8; }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:hover { filter: brightness(.95); }
+.btn.ghost { background: transparent; border-color: transparent; color: var(--ink-2); }
+.btn.ghost:hover { background: #efeae1; }
+.btn.small { height: 28px; padding: 0 10px; font-size: 12px; }
+
+// Segmented control for calendar and map panel
+.seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 8px; background: #ebe6dc; }
+.seg button {
+  border: 0; background: transparent; color: var(--ink-2); cursor: pointer;
+  font: 500 12px var(--sans); padding: 4px 10px; border-radius: 6px; white-space: nowrap;
+}
+.seg button.on { background: var(--navy); color: #fff; }
+.seg button:disabled { opacity: .45; cursor: default; }
+
+// Form fields
+.field {
+  height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--card); color: var(--ink); font: 13px var(--sans); min-width: 0;
+}
+.field:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+
+// Round initials avatar
+.avatar {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 26px; height: 26px; border-radius: 50%;
+  background: #e4dfd6; color: var(--ink-2); font: 600 10px var(--sans); letter-spacing: .02em;
+}
+
+// Markdown inside chat messages if table was added
+.md p { margin: 0 0 8px; }
+.md p:last-child { margin-bottom: 0; }
+.md ul, .md ol { margin: 4px 0 8px; padding-left: 20px; }
+.md table {
+  width: 100%; border-collapse: separate; border-spacing: 0; margin: 8px 0;
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: 13px;
+}
+.md th { text-align: left; font-weight: 600; padding: 8px 12px; background: #f3efe8; border-bottom: 1px solid var(--line); }
+.md td { padding: 8px 12px; border-bottom: 1px solid var(--line-soft); }
+.md tr:last-child td { border-bottom: none; }
+.md a { color: var(--accent); }
