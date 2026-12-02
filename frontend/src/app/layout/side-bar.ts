@@ -9,7 +9,7 @@ import { TripList } from '../planner/trip-list';
   selector: 'app-sidebar',
   imports: [TripList, MatMenuModule, RouterLink],
   template: `
-    <div class="brand"><span class="mark">T</span><span>Travel Planner</span></div>
+    <div class="brand"><img  class="logo" src="routed-logo.svg" alt="routed"/></div>
 
     <app-trip-list class="trips" />
 
@@ -35,8 +35,8 @@ import { TripList } from '../planner/trip-list';
     }`,
   styles: [`
     :host{display:flex;flex-direction:column;height:100%;background:var(--sidebar);border-right:1px solid var(--line)}
-    .brand{display:flex;align-items:center;gap:8px;padding:14px 16px 10px;font:600 17px var(--serif)}
-    .mark{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:6px;background:var(--accent);color:#fff;font:700 12px var(--sans)}
+    .brand{padding:16px 16px 12px}
+    .logo{display:block;height:26px;width:auto}
     .trips{flex:1;min-height:0}
     .me{display:flex;align-items:center;gap:10px;margin:8px;padding:8px;border:0;border-radius:10px;background:transparent;cursor:pointer;text-align:left;color:var(--ink)}
     .me:hover{background:#e6e1d7}

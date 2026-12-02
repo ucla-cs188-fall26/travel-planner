@@ -33,7 +33,7 @@ import { ChangeBanner } from './change-banner';
             @if (m.role === 'user') {
               <span class="avatar">{{ userInitials() }}</span>
             } @else {
-              <span class="bot">T</span>
+              <img class="bot" src="routed-mark.svg" alt="" />
             }
             <div class="content">
               <markdown class="md" [data]="m.text" (ready)="scrollToLatest()" />
@@ -52,7 +52,7 @@ import { ChangeBanner } from './change-banner';
         }
         @if (store.loading()) {
           <div class="msg" role="status">
-            <span class="bot">T</span>
+            <img class="bot" src="routed-mark.svg" alt="" />
             <div class="content working"><mat-spinner diameter="16" aria-hidden="true" /> Working on it…</div>
           </div>
         }
@@ -106,7 +106,7 @@ import { ChangeBanner } from './change-banner';
     .head h1{font-size:22px}
     .log{flex:1;min-height:0;overflow:auto;padding:8px 24px 16px;display:flex;flex-direction:column;gap:16px}
     .msg{display:flex;gap:12px;align-items:flex-start;flex-shrink:0}
-    .bot{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:26px;height:26px;border-radius:7px;background:var(--accent);color:#fff;font:700 12px var(--sans)}
+    .bot{width:26px;height:26px;flex-shrink:0;box-sizing:border-box;padding:4px;border-radius:7px;background:var(--accent-faint);object-fit:contain}
     .content{flex:1;min-width:0;padding-top:3px;color:var(--ink)}
     .msg.user .content{color:var(--ink-2)}
     .working{display:flex;align-items:center;gap:8px;color:var(--muted)}
