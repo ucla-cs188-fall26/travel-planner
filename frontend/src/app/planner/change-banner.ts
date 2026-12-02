@@ -4,7 +4,7 @@ import { TripStore } from '../core/trip-store';
 import { TripRepo } from '../core/trip-repo';
 import { Stop } from '../core/models';
 
-const when = (s: Stop) => format(parseISO(s.start), 'EEE d, HH:mm');
+const when = (s: Stop) => format(parseISO(s.start), 'EEE d, h:mm a');
 
 // Located above the chat box. Shows the planner's proposed itinerary change and asks for confirmation
 @Component({

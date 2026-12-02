@@ -3,6 +3,7 @@ import { TripStore } from '../core/trip-store';
 import { TripRepo } from '../core/trip-repo';
 import { mergeGroupPreferences } from '../core/group-prefs';
 import { Preferences } from '../core/models';
+import { to12h } from '../core/time';
 
 // Compact group summary under the trip title; expands to merged preferences, conflicts,
 // trip-only overrides and "add member" selection
@@ -27,7 +28,7 @@ import { Preferences } from '../core/models';
           <div class="body">
             <dl class="merged">  <!-- What the planner uses for everyone -->
               <div><dt>Budget</dt><dd>{{ g.merged.budgetPerDay != null ? '$' + g.merged.budgetPerDay + ' / day' : '—' }}</dd></div>
-              <div><dt>Active hours</dt><dd>{{ g.merged.activeHours ? g.merged.activeHours.start + '–' + g.merged.activeHours.end : '—' }}</dd></div>
+              <div><dt>Active hours</dt><dd>{{ g.merged.activeHours ? timeTo12H(g.merged.activeHours.start) + '–' + timeTo12H(g.merged.activeHours.end) : '—' }}</dd></div>
               <div><dt>Pace</dt><dd>{{ g.merged.pace ?? '—' }}</dd></div>
               <div><dt>Dietary</dt><dd>{{ g.merged.dietary.join(', ') || 'None' }}</dd></div>
               <div><dt>Shared interests</dt><dd>{{ g.merged.interests.slice(0, 3).join(', ') || '—' }}</dd></div>
@@ -88,6 +89,7 @@ export class GroupPrefsPanel {
   private repo = inject(TripRepo);
   open = signal(false);
   err = signal<string | null>(null);
+  readonly timeTo12H = to12h;
 
   // redacted info of preference summary shown in the collapsed header
   summary = computed(() => {

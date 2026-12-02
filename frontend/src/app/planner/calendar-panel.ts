@@ -10,12 +10,12 @@ import { Stop } from '../core/models';
 import { StopDetailsData, StopDetailsDialog } from './stop-details-dialog';
 import { PlanningNotes } from './planning-notes';
 import { TravelWarnings } from './travel-warnings';
+import { timeOf } from '../core/time';
 
 const CATEGORY_COLORS: Record<string, string> = {
   food: '#e07a5f', sight: '#3d5a80', activity: '#5f9a7e', transit: '#9e9e9e', lodging: '#6d597a', free: '#c9a227',
 };
 const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
-const time = (iso: string) => iso.slice(11, 16); 
 
 // Top-right pane: a month calendar with the trip's days highlighted and the chosen day's stops below it,
 // or a Day view that lays out the chosen day's itinerary. Clicking a stop opens its details.
@@ -131,20 +131,20 @@ const time = (iso: string) => iso.slice(11, 16);
     .agenda-title{font-weight:600;margin-bottom:6px}
     .row{display:flex;align-items:center;gap:10px;width:100%;padding:5px 4px;border:0;border-radius:6px;background:transparent;cursor:pointer;text-align:left;font:13px var(--sans);color:var(--ink)}
     .row:hover{background:#efeae1}
-    .t{width:42px;color:var(--muted);font-variant-numeric:tabular-nums}
+    .t{width:64px;color:var(--muted);font-variant-numeric:tabular-nums}
     .tick{width:3px;height:16px;border-radius:2px;background:var(--accent)}
     .what{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
     .day{display:flex;flex-direction:column;gap:6px}
     .item{display:flex;align-items:stretch;gap:10px;width:100%;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--card);cursor:pointer;text-align:left;font:13px var(--sans);color:var(--ink)}
     .item:hover{border-color:#cfc7b9}
-    .when{display:flex;flex-direction:column;width:44px;font-variant-numeric:tabular-nums}
+    .when{display:flex;flex-direction:column;width:64px;font-variant-numeric:tabular-nums}
     .when span{font-size:11px;color:var(--muted)}
     .stripe{width:4px;border-radius:2px}
     .body{flex:1;min-width:0;display:flex;flex-direction:column}
     .title{font-weight:600}
     .place{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .leg{font-size:11px;color:var(--muted);padding-left:62px}
+    .leg{font-size:11px;color:var(--muted);padding-left:82px}
 
     .changed{outline:2px dashed var(--accent);outline-offset:-2px}
     .quiet{color:var(--muted);font-size:13px;padding:4px}
@@ -158,7 +158,7 @@ export class CalendarPanel {
   private detailsDialog: MatDialogRef<StopDetailsDialog> | null = null;
 
   readonly weekdays = WEEKDAYS;
-  readonly time = time;
+  readonly time = timeOf;
   view = signal<'month' | 'day'>('month');
   viewMonth = signal<Date>(startOfMonth(new Date()));
 

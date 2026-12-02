@@ -33,11 +33,10 @@ function relative(trip: Trip, today: string): string {
 @Component({
   selector: 'app-trip-list',
   imports: [MatMenuModule],
-  host: { '(document:keydown.alt.n)': 'shortcut($event)' },   // Alt+N = new trip creation via keyboard
   template: `
     <div class="top">
       <button class="new" (click)="newTrip()">
-        <span class="plus">+</span> New trip <kbd>Alt N</kbd>
+        <span class="plus">+</span> New trip
       </button>
     </div>
 
@@ -79,7 +78,6 @@ function relative(trip: Trip, today: string): string {
     .new{display:flex;align-items:center;gap:8px;width:100%;height:36px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font:500 14px var(--sans);cursor:pointer}
     .new:hover{background:#fbfaf7}
     .plus{font-size:18px;line-height:1}
-    kbd{margin-left:auto;font:11px var(--sans);color:var(--muted)}
     .scroll{flex:1;min-height:0;overflow:auto;padding:0 8px}
     .section{padding:12px 8px 4px;font-size:12px;color:var(--muted)}
     ul{list-style:none;margin:0;padding:0}
@@ -97,8 +95,6 @@ function relative(trip: Trip, today: string): string {
     li:hover .more{display:block} li:hover .rel{visibility:hidden}
     .rename{width:100%;height:26px}
     .empty{padding:16px 8px;color:var(--muted);font-size:13px}
-    .demo{margin:4px 12px;border:0;background:transparent;color:var(--muted);font:12px var(--sans);cursor:pointer;text-align:left;padding:4px}
-    .demo:hover{color:var(--ink)}
     .err{color:#b00020;padding:4px 16px;font-size:12px}`],
 })
 export class TripList {
@@ -107,7 +103,6 @@ export class TripList {
   private dialog = inject(MatDialog);
   private router = inject(Router);
   editingId = signal<string | null>(null);
-  busy = signal(false);
   error = signal<string | null>(null);
 
   // Upcoming and Past sections in the trips list
@@ -125,8 +120,6 @@ export class TripList {
     const past = trips.filter(t => t.endDate && t.endDate < today).sort((a, b) => b.endDate.localeCompare(a.endDate));
     return [{ label: 'Upcoming', items: upcoming.map(row) }, { label: 'Past', items: past.map(row) }];
   });
-
-  shortcut(e: Event) { e.preventDefault(); this.newTrip(); }
 
   // Select a trip, load its chat history and group preferences, and show the planner
   open(id: string) {
