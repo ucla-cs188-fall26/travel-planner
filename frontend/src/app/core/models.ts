@@ -43,12 +43,15 @@ export const TripSchema = z.object({
   name: z.string(),
   ownerId: z.string(),
   memberIds: z.array(z.string()).default([]),
-  startDate: z.string(),              // "2026-11-20"
+  startDate: z.string(),
   endDate: z.string(),
   status: z.enum(['gathering', 'ready', 'planned']).default('gathering'),
   details: z.record(z.string(), z.any()).default({}),
   anchors: z.array(z.string()).default([]),
-  overrides: PreferencesSchema.partial().default({}),
+  overrides: PreferencesSchema.extend({
+    interests: z.array(z.string()).optional(),
+    dietary: z.array(z.string()).optional(),
+  }).partial().default({}),
   stops: z.array(StopSchema).default([]),
 });
 
