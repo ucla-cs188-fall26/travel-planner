@@ -11,6 +11,7 @@ import { TripRepo } from '../core/trip-repo';
 import { ChangeLoop } from '../core/change-loop';
 import { RoutesService } from '../core/routes';
 import { Stop } from '../core/models';
+import { TimeField } from '../shared/time-field';
 
 export interface StopDetailsData {
   tripId: string;
@@ -26,7 +27,7 @@ function clockMinutes(value: string): number {
 
 @Component({
   selector: 'app-stop-details-dialog',
-  imports: [ReactiveFormsModule, MatDialogModule, MatButtonModule, MatFormFieldModule, MatInputModule, MatIconModule],
+  imports: [ReactiveFormsModule, MatDialogModule, MatButtonModule, MatFormFieldModule, MatInputModule, MatIconModule, TimeField],
   template: `
     <h2 mat-dialog-title>{{ stop()?.title ?? data.stop.title }}</h2>
     <form [formGroup]="form" (ngSubmit)="save()">
@@ -37,9 +38,9 @@ function clockMinutes(value: string): number {
           <div class="meta">
             Day {{ s.day }}
             @if (s.priceRange) { · {{ s.priceRange }} }
-            @if (legIn(); as leg) { · {{ travelMinutes(leg.seconds) }} min from previous stop }   <!-- ← NEW -->
+            @if (legIn(); as leg) { · {{ travelMinutes(leg.seconds) }} min from previous stop } 
           </div>
-          @for (w of travelWarnings(); track w.fromId + w.toId) {                                 <!-- ← NEW -->
+          @for (w of travelWarnings(); track w.fromId + w.toId) {
             <p class="notice travel">⚠️ {{ w.message }}</p>
           }
           @if (s.notes) { <p class="notes">{{ s.notes }}</p> }
@@ -58,16 +59,14 @@ function clockMinutes(value: string): number {
                    [readonly]="s.locked || blocked() || saving()" />
           </mat-form-field>
           <div class="times">
-            <mat-form-field>
-              <mat-label>Start time</mat-label>
-              <input matInput type="time" step="60" formControlName="startTime"
-                     [readonly]="s.locked || blocked() || saving()" />
-            </mat-form-field>
-            <mat-form-field>
-              <mat-label>End time</mat-label>
-              <input matInput type="time" step="60" formControlName="endTime"
-                     [readonly]="s.locked || blocked() || saving()" />
-            </mat-form-field>
+            <div class="tfield">
+              <span class="tlabel">Start time</span>
+              <app-time-field formControlName="startTime" [readonly]="s.locked || blocked() || saving()" />
+            </div>
+            <div class="tfield">
+              <span class="tlabel">End time</span>
+              <app-time-field formControlName="endTime" [readonly]="s.locked || blocked() || saving()" />
+            </div>
           </div>
           @if (form.errors?.['dateRange']) {
             <p class="error" role="alert">Choose a date within this trip ({{ data.startDate }}–{{ data.endDate }}).</p>
@@ -97,12 +96,14 @@ function clockMinutes(value: string): number {
     .place{font-weight:500}.address,.meta{color:#666;margin-top:4px;font-size:13px}
     .notes{white-space:pre-line;line-height:1.6;margin:16px 0}
     .time-heading{font-weight:600;margin-top:24px}.time-help{font-size:13px;color:#666;margin:4px 0 16px}
-    .date{width:100%}.times{display:flex;gap:12px}.times>*{flex:1;min-width:0}
+    .date{width:100%}
+    .times{display:flex;gap:24px;margin-bottom:16px}
+    .tfield{display:flex;flex-direction:column;gap:4px}
+    .tlabel{font-size:12px;color:#666}
     .notice{background:#fff8e1;padding:10px 12px;font-size:13px;line-height:1.5;border-radius:6px}
     .notice.travel{margin:8px 0 0}
     .duration{font-size:13px;color:#555;margin-top:-8px}.lock{margin-top:12px}
     .error{color:#b00020;font-size:13px;line-height:1.5}
-    @media(max-width:420px){.times{flex-direction:column;gap:0}}
   `],
 })
 export class StopDetailsDialog {

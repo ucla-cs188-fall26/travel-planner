@@ -8,22 +8,22 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { AuthService } from '../core/auth';
 import { PreferencesSchema } from '../core/models';
-
+import { TimeField } from '../shared/time-field'
 const INTERESTS = ['nature', 'museum', 'shopping', 'history', 'photography', 'nightlife', 'food'];
 const DIETARY = ['vegetarian', 'vegan', 'halal', 'kosher', 'gluten-free', 'nut allergy'];
 
 // Personal preferences saved to users/{uid}.preferences; reused on every trip
 @Component({
   selector: 'app-profile-page',
-  imports: [ReactiveFormsModule, MatFormFieldModule, MatInputModule, MatSelectModule, MatButtonModule],
+  imports: [ReactiveFormsModule, MatFormFieldModule, MatInputModule, MatSelectModule, MatButtonModule, TimeField],
   template: `
     <form class="form" [formGroup]="form" (ngSubmit)="save()">
       <h2>Your Travel Preferences</h2>
       <mat-form-field><mat-label>Budget per day (USD)</mat-label>
         <input matInput type="number" formControlName="budgetPerDay" /></mat-form-field>
-      <div class="row">                                                            <!-- Active hours -->
-        <mat-form-field><mat-label>Wake up</mat-label><input matInput type="time" formControlName="activeStart" /></mat-form-field>
-        <mat-form-field><mat-label>Bedtime</mat-label><input matInput type="time" formControlName="activeEnd" /></mat-form-field>
+      <div class="row times"> 
+        <div class="tfield"><span class="tlabel">Wake up</span><app-time-field formControlName="activeStart" /></div>
+        <div class="tfield"><span class="tlabel">Bedtime</span><app-time-field formControlName="activeEnd" /></div>
       </div>
       <mat-form-field><mat-label>Interests</mat-label>
         <mat-select multiple formControlName="interests">
@@ -46,7 +46,16 @@ const DIETARY = ['vegetarian', 'vegan', 'halal', 'kosher', 'gluten-free', 'nut a
       <button mat-flat-button [disabled]="saving()">Save</button>
     </form>`,
   styles: [`.form{max-width:560px;margin:32px auto;display:flex;flex-direction:column}
-            .row{display:flex;gap:12px}.row>*{flex:1}`],
+          .row{display:flex;gap:12px}.row>*{flex:1}
+          .times{margin-bottom:22px}
+          .tfield{display:flex;flex-direction:column;justify-content:center;gap:4px;min-height:68px;padding:8px 16px;box-sizing:border-box;
+                  background:var(--mat-form-field-filled-container-color, var(--mat-sys-surface-variant));
+                  border-radius:var(--mat-sys-corner-extra-small, 4px) var(--mat-sys-corner-extra-small, 4px) 0 0;
+                  border-bottom:1px solid var(--mat-form-field-filled-active-indicator-color, var(--mat-sys-on-surface-variant))}
+          .tfield:hover{border-bottom-color:var(--mat-sys-on-surface)}
+          .tfield:focus-within{border-bottom:2px solid var(--mat-sys-primary)}
+          .tlabel{font-size:12px;color:var(--mat-form-field-filled-label-text-color, var(--mat-sys-on-surface-variant))}
+          .tfield:focus-within .tlabel{color:var(--mat-sys-primary)}`],
 })
 export class ProfilePage implements OnInit {
   private fb = inject(FormBuilder);
