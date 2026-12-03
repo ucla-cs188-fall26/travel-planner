@@ -52,6 +52,7 @@ export const TripSchema = z.object({
     interests: z.array(z.string()).optional(),
     dietary: z.array(z.string()).optional(),
   }).partial().default({}),
+  budgetEditedBy: z.object({ uid: z.string(), name: z.string(), photoURL: z.string().nullish() }).nullish(),
   stops: z.array(StopSchema).default([]),
 });
 

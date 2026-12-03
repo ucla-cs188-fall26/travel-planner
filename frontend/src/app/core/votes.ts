@@ -7,12 +7,11 @@ import { mergeGroupPreferences } from './group-prefs';
 import { Preferences } from './models';
 import { to12h } from './time';
 
-export type VoteField = 'pace' | 'activityLevel' | 'budgetPerDay' | 'activeHours';
-const FIELDS: VoteField[] = ['pace', 'activityLevel', 'budgetPerDay', 'activeHours'];
+export type VoteField = 'pace' | 'activityLevel' | 'activeHours';
+const FIELDS: VoteField[] = ['pace', 'activityLevel', 'activeHours'];
 const QUESTIONS: Record<VoteField, string> = {
   pace: 'What pace should the trip have?',
   activityLevel: 'How active should the days be?',
-  budgetPerDay: 'What daily budget should we plan for?',
   activeHours: 'Which hours should each day cover?',
 };
 
@@ -28,13 +27,12 @@ export interface Poll {
 
 // Label shown on each option
 function label(field: VoteField, v: any): string {
-  if (field === 'budgetPerDay') return `$${v} / day`;
   if (field === 'activeHours') return `${to12h(v.start)} – ${to12h(v.end)}`;
   return String(v).charAt(0).toUpperCase() + String(v).slice(1);
 }
 
-// Turns each group preference conflict into a poll built from members' own preferences.
-// A decided poll's winner is written into the trip's overrides.
+// Turns each group preference conflict into a poll built from members' preferences.
+// A decided poll's winner is written into the trip's overrides that the planner uses.
 @Injectable({ providedIn: 'root' })
 export class VoteService {
   private db = inject(Firestore);
@@ -76,8 +74,7 @@ export class VoteService {
         voted++;
       }
 
-      // Decided: a majority in votes or everyone voted and one option is clearly favored. 
-      // Tied: everyone voted but same votes (no clear winner)
+      // Decided: a majority, or everyone voted and one option leads. Tied: everyone voted and there is no winner
       const list = [...options.values()];
       const total = g.members.length;
       const top = Math.max(...list.map(o => o.count));
@@ -109,7 +106,7 @@ export class VoteService {
       onCleanup(unsub);
     });
 
-    // Write decided results into the trip's overrides only when they differ
+    // Write decided results into the trip's overrides when they differ
     effect(() => {
       const polls = this.polls();
       untracked(() => {
@@ -132,13 +129,13 @@ export class VoteService {
     });
   }
 
-  // Cast or change the current user's vote on one poll
+  // Cast or change this user's vote on one poll
   async vote(field: VoteField, key: string) {
     const id = this.store.activeTripId(), u = this.auth.user();
     if (!id || !u) return;
     await setDoc(doc(this.db, 'trips', id, 'votes', u.uid), {
       uid: u.uid,
-      name: u.displayName || u.email || 'Traveller',
+      name: u.displayName || u.email || 'Traveler',
       votes: { [field]: key },
       updatedAt: serverTimestamp(),
     }, { merge: true });
