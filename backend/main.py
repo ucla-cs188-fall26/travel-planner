@@ -1,5 +1,6 @@
 """Run from the repository root: python -m uvicorn backend.main:app --port 8000."""
 import json
+import time
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -45,7 +46,14 @@ def demo_trip():
 
 @app.post('/api/chat', response_model=ChatResponse, response_model_exclude_none=True)
 def chat(request: ChatRequest):
-    return planner.chat(request)
+    started = time.perf_counter()
+    outcome = 'error'
+    try:
+        response = planner.chat(request)
+        outcome = response.status
+        return response
+    finally:
+        print(f'[timing] /api/chat total {time.perf_counter() - started:.2f}s {outcome}', flush=True)
 
 
 @app.post('/api/itinerary/change', response_model=ChangeResponse, response_model_exclude_none=True)
