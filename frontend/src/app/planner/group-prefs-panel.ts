@@ -34,7 +34,7 @@ import { VoteField, VoteService } from '../core/votes';
               <div><dt>Active hours</dt><dd>{{ g.merged.activeHours ? timeTo12H(g.merged.activeHours.start) + ' – ' + timeTo12H(g.merged.activeHours.end) : '—' }}</dd></div>
               <div><dt>Pace</dt><dd>{{ g.merged.pace ?? '—' }}</dd></div>
               <div><dt>Dietary</dt><dd>{{ g.merged.dietary.join(', ') || 'None' }}</dd></div>
-              <div><dt>Shared interests</dt><dd>{{ g.merged.interests.slice(0, 3).join(', ') || '—' }}</dd></div>
+              <div><dt>Shared interests</dt><dd>{{ sharedInterests().join(', ') || 'None in common' }}</dd></div>
             </dl>
 
             @if (votes.polls().length) {
@@ -139,6 +139,16 @@ export class GroupPrefsPanel {
   otherConflicts = computed(() => {
     const polled = new Set(this.votes.polls().map(p => p.field as string));
     return (this.store.groupPrefs()?.conflicts ?? []).filter(c => !polled.has(c.field));
+  });
+
+  // Interests held by 2 or more members, most shared first; solo trips just show their top 3
+  sharedInterests = computed(() => {
+    const g = this.store.groupPrefs();
+    if (!g) return [];
+    if (g.members.length < 2) return g.merged.interests.slice(0, 3);
+    const counts = new Map<string, number>();
+    g.members.flatMap(m => m.preferences.interests ?? []).forEach(i => counts.set(i, (counts.get(i) ?? 0) + 1));
+    return g.merged.interests.filter(i => (counts.get(i) ?? 0) >= 2).slice(0, 3);
   });
 
   initials(name: string): string {
