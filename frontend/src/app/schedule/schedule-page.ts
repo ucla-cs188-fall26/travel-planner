@@ -20,6 +20,9 @@ const MODE_WORD = { WALK: 'walk', DRIVE: 'drive', BICYCLE: 'ride' } as const;
 // Minutes since midnight
 const mins = (iso: string) => Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16));
 
+// Minutes since midnight from "HH:mm"
+const hm = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+
 interface Block { stop: Stop; top: number; height: number; lane: number; lanes: number; color: string; }
 interface Leg { top: number; height: number; label: string; tight: boolean; }
 interface DayCol { key: string; date: Date; dayNum: number; today: boolean; blocks: Block[]; legs: Leg[]; }
@@ -87,6 +90,10 @@ function layout(stops: Stop[]) {
 
               @for (d of visible(); track d.key) {
                 <div class="col" [class.today]="d.today">
+                  @if (offHours(); as o) {
+                    @if (o.before > 0) { <div class="off" [style.top.px]="0" [style.height.px]="o.before"></div> }
+                    @if (o.after > 0) { <div class="off" [style.top.px]="o.afterTop" [style.height.px]="o.after"></div> }
+                  }
                   @for (l of d.legs; track $index) {
                     <div class="leg" [class.tight]="l.tight" [style.top.px]="l.top" [style.height.px]="l.height"
                          [attr.title]="l.tight ? 'Not enough time to get there' : null">
@@ -164,7 +171,8 @@ function layout(stops: Stop[]) {
     .now::before{content:'';position:absolute;left:-5px;top:-4px;width:10px;height:10px;border-radius:50%;background:var(--accent)}
 
     .empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;color:var(--muted)}
-    .empty p{margin:0;font-size:14px}`],
+    .empty p{margin:0;font-size:14px}
+    .off{position:absolute;left:0;right:0;background:repeating-linear-gradient(135deg,transparent 0 6px,rgba(29,35,41,.04) 6px 12px)}`],
 })
 export class SchedulePage {
     store = inject(TripStore);
@@ -190,13 +198,28 @@ export class SchedulePage {
     count = computed(() => Math.max(1, Math.min(7, this.tripDays().length, Math.floor((this.width() - GUTTER) / COL_MIN))));
     canNext = computed(() => this.offset() + this.count() < this.tripDays().length);
 
-    // Hours shown on the left; fits the earliest and latest stops
+    // Hours showing the group's active hours or trip stops low and high limit
     private hours = computed(() => {
-        const stops = this.store.stops();
-        if (!stops.length) return { from: 8, to: 20 };
-        const first = Math.min(...stops.map(s => mins(s.start)));
-        const last = Math.max(...stops.map(s => mins(s.end)));
-        return { from: Math.max(0, Math.min(8, Math.floor(first / 60))), to: Math.min(24, Math.max(20, Math.ceil(last / 60))) };
+    const active = this.store.groupPrefs()?.merged.activeHours;
+    const stops = this.store.stops();
+    let from = active ? Math.floor(hm(active.start) / 60) : 8;
+    let to = active ? Math.ceil(hm(active.end) / 60) : 20;
+    if (stops.length) {
+        from = Math.min(from, Math.floor(Math.min(...stops.map(s => mins(s.start))) / 60));
+        to = Math.max(to, Math.ceil(Math.max(...stops.map(s => mins(s.end))) / 60));
+    }
+    return { from: Math.max(0, from), to: Math.min(24, Math.max(to, from + 1)) };
+    });
+
+    // Grey shaded out areas for time outside the group's active hours
+    offHours = computed(() => {
+        const active = this.store.groupPrefs()?.merged.activeHours;
+        if (!active) return null;
+        const { from, to } = this.hours();
+        const top = Math.max(0, (hm(active.start) - from * 60) / 60 * HOUR);
+        const bottom = Math.max(0, (hm(active.end) - from * 60) / 60 * HOUR);
+        const height = (to - from) * HOUR;
+        return { before: top, afterTop: Math.min(bottom, height), after: Math.max(0, height - bottom) };
     });
 
     gridHeight = computed(() => (this.hours().to - this.hours().from) * HOUR);
