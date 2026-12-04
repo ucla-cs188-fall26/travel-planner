@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 
 from pydantic import BaseModel, ValidationError
 
-from . import llm
+from . import llm, travel
 from .constraints import Hours, PlanningConstraints
 from .schemas import ChatRequest, Comparison, ComparisonOption, GroupPreferences, Trip
 from .solver import PlanningError, prepare_constraints, solve
@@ -46,6 +46,7 @@ def apply_decisions(raw: PlanningConstraints, trip: Trip) -> tuple[PlanningConst
         data['activities'] = [a for a in data['activities'] if not skipped(a)]
         kept = {a['id'] for a in data['activities']}
         data['before'] = [e for e in data['before'] if e['beforeId'] in kept and e['afterId'] in kept]
+        data['travelLegs'] = [l for l in data.get('travelLegs', []) if l['fromId'] in kept and l['toId'] in kept]
 
     return PlanningConstraints.model_validate(data), trip.model_copy(update={'overrides': overrides})
 
@@ -218,10 +219,11 @@ def _facts(option: Option) -> tuple[str, str, str]:
     p = option.problem
     cost = f'Up to ${p.dailyBudgetCents / 100:.0f}/person/day' if p.dailyBudgetCents is not None else 'No daily budget cap'
     hours = f'{p.activeHours.start}–{p.activeHours.end} each day, up to {p.maxActivitiesPerDay} places a day'
+    stop_count = sum(1 for s in option.stops if not travel.is_auto_transit(s))
     if option.kind == 'skip':
-        location = f'Skips {option.title.removeprefix("Skip ")}; {len(option.stops)} stops planned'
+        location = f'Skips {option.title.removeprefix("Skip ")}; {stop_count} stops planned'
     else:
-        location = f'Keeps every must-do; {len(option.stops)} stops planned'
+        location = f'Keeps every must-do; {stop_count} stops planned'
     return cost, hours, location
 
 

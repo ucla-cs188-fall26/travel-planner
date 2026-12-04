@@ -12,6 +12,11 @@ from backend.schemas import GroupPreferences, Trip
 from backend.solver import PlanningError, prepare_constraints, solve
 
 
+@pytest.fixture(autouse=True)
+def disable_live_maps(monkeypatch):
+    monkeypatch.delenv('GOOGLE_MAPS_API_KEY', raising=False)
+
+
 @pytest.fixture
 def trip():
     return Trip(id='test-trip', name='Test Paris', ownerId='test', memberIds=['test'],

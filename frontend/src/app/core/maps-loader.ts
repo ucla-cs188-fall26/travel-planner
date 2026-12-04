@@ -47,7 +47,7 @@ export class MapsLoader {
   // Fills in coordinates for every stop that doesn't already have a Google placeId
   async resolveStops(stops: Stop[], destination: string): Promise<Stop[]> {
     return Promise.all(stops.map(async s => {
-      if (s.place.placeId && s.place.lat != null) return s;
+      if (s.category === 'transit' || (s.place.placeId && s.place.lat != null)) return s;
       try {
         const place = await this.resolvePlace(s.place.name, destination);
         return place ? { ...s, place } : s;

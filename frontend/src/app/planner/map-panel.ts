@@ -27,7 +27,7 @@ const MODE_WORD: Record<TravelMode, string> = { WALK: 'walking', DRIVE: 'driving
                 (click)="store.dayFilter.set(selectedDayNum())">{{ selectedDayLabel() }}</button>
       </div>
       <div class="seg" aria-label="Travel mode">
-        <button [class.on]="routesSvc.mode() === 'WALK'" (click)="setMode('WALK')">Walk</button>
+        <button [class.on]="routesSvc.mode() === 'WALK'" (click)="setMode('WALK')">Walk / Transit</button>
         <button [class.on]="routesSvc.mode() === 'DRIVE'" (click)="setMode('DRIVE')">Drive</button>
         <button [class.on]="routesSvc.mode() === 'BICYCLE'" (click)="setMode('BICYCLE')">Bike</button>
       </div>
@@ -76,8 +76,9 @@ export class MapPanel {
   });
   selectedDayLabel = computed(() => { const d = this.store.selectedDate(); return d ? format(parseISO(d), 'EEE d') : 'Day'; });
 
-  // Visible stops that have real coordinates
-  private located = computed(() => this.store.visibleStops().filter(s => s.place.lat != null && s.place.lng != null));
+  // Visible activity stops that have real coordinates (exclude auto-scheduled transit blocks)
+  private located = computed(() =>
+    this.store.visibleStops().filter(s => s.category !== 'transit' && s.place.lat != null && s.place.lng != null));
 
   // Rounded-square pins numbered within each day; the selected stop is highlighted
   markers = computed(() => {
@@ -115,12 +116,33 @@ export class MapPanel {
   // Summary for mode of transportation status per day
   summaries = computed(() => {
     const filter = this.store.dayFilter();
-    const word = MODE_WORD[this.routesSvc.mode()];
+    const mode = this.routesSvc.mode();
+    const word = MODE_WORD[mode];
     return [...this.routesSvc.routes().values()]
       .filter(r => filter == null || r.day === filter)
       .sort((a, b) => a.day - b.day)
-      .map(r => ({ day: r.day, color: filter == null ? DAY_COLORS[(r.day - 1) % DAY_COLORS.length] : ACCENT,
-                   text: `${fmtDist(r.meters)} · ${fmtTime(r.seconds)} ${word}` }));
+      .map(r => {
+        const color = filter == null ? DAY_COLORS[(r.day - 1) % DAY_COLORS.length] : ACCENT;
+        if (mode === 'WALK') {
+          let walkSec = 0, transitSec = 0, meters = 0;
+          for (const leg of r.legs) {
+            const tr = this.routesSvc.transitBetween(r.day, leg.fromId, leg.toId)?.transit;
+            if (tr) {
+              transitSec += tr.durationMinutes * 60;
+              meters += tr.distanceMeters ?? leg.meters;
+            } else {
+              walkSec += leg.seconds;
+              meters += leg.meters;
+            }
+          }
+          const parts: string[] = [];
+          if (walkSec > 0) parts.push(`${fmtTime(walkSec)} ${transitSec > 0 ? 'walk' : 'walking'}`);
+          if (transitSec > 0) parts.push(`${fmtTime(transitSec)} transit`);
+          const timeText = parts.length ? parts.join(' · ') : `${fmtTime(r.seconds)} walking`;
+          return { day: r.day, color, text: `${fmtDist(meters || r.meters)} · ${timeText}` };
+        }
+        return { day: r.day, color, text: `${fmtDist(r.meters)} · ${fmtTime(r.seconds)} ${word}` };
+      });
   });
 
   constructor() {

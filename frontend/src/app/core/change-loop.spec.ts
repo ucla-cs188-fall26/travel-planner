@@ -59,4 +59,37 @@ describe('Calendar replanning', () => {
     expect(change).not.toHaveBeenCalled();
     expect(store.changeStatus()).toBe('idle');
   });
+
+  it('replaces stale auto-transit blocks with freshly generated transit blocks on replan', () => {
+    vi.useFakeTimers();
+    const museum: Stop = { id: 'museum', title: 'Museum', day: 1, start: '2026-11-20T09:00:00',
+      end: '2026-11-20T10:00:00', place: { name: 'Museum', placeId: 'p1', lat: 48.85, lng: 2.29 },
+      category: 'sight', locked: true };
+    const oldTransit: Stop = { id: 'transit:museum->tower', title: 'Transit to Tower', day: 1,
+      start: '2026-11-20T10:00:00', end: '2026-11-20T10:22:00',
+      place: { name: 'Museum → Tower' }, category: 'transit', locked: false,
+      transit: { fromStopId: 'museum', toStopId: 'tower', mode: 'TRANSIT', durationMinutes: 22, bufferMinutes: 10, walkMinutes: 45 } };
+    const tower: Stop = { id: 'tower', title: 'Tower', day: 1, start: '2026-11-20T14:00:00',
+      end: '2026-11-20T15:00:00', place: { name: 'Tower', placeId: 'p2', lat: 48.86, lng: 2.33 },
+      category: 'sight', locked: false };
+    const freshTransit: Stop = { ...oldTransit, id: 'transit:museum->tower', start: '2026-11-20T13:28:00', end: '2026-11-20T13:50:00' };
+    const trip: Trip = { id: 'trip', name: 'Paris', ownerId: 'user', memberIds: ['user'],
+      startDate: '2026-11-20', endDate: '2026-11-20', status: 'planned', details: {},
+      anchors: [], overrides: {}, stops: [museum, oldTransit, tower] };
+    const change = vi.fn().mockReturnValue(of({ summary: 'Replanned.',
+      changes: [museum, freshTransit, tower], warnings: [] } satisfies ChangeResponse));
+    TestBed.configureTestingModule({ providers: [{ provide: Api, useValue: { change } },
+      { provide: MapsLoader, useValue: { resolveStops: (s: Stop[]) => Promise.resolve(s) } }] });
+    const store = TestBed.inject(TripStore);
+    store.upsertTrip(trip);
+    store.selectTrip(trip.id);
+    const loop = TestBed.inject(ChangeLoop);
+    loop.push({ stopId: 'tower',
+      from: { start: '2026-11-20T10:32:00', end: '2026-11-20T11:32:00' },
+      to: { start: tower.start, end: tower.end } });
+    vi.advanceTimersByTime(901);
+    const previewStops = store.preview()?.stops ?? [];
+    expect(previewStops.filter(s => s.category === 'transit')).toHaveLength(1);
+    expect(previewStops.find(s => s.category === 'transit')?.start).toBe('2026-11-20T13:28:00');
+  });
 });

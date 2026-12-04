@@ -7,7 +7,7 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import llm, planner
+from . import llm, planner, travel
 from .schemas import ChangeRequest, ChangeResponse, ChatRequest, ChatResponse, Trip
 from .solver import PlanningError
 
@@ -35,7 +35,7 @@ async def llm_error(_request, exc):
 
 @app.get('/api/health')
 def health():
-    return {'ok': True, 'llmConfigured': llm.configured(), 'planner': 'z3'}
+    return {'ok': True, 'llmConfigured': llm.configured(), 'mapsConfigured': travel.configured(), 'planner': 'z3'}
 
 
 @app.get('/api/trip', response_model=Trip, response_model_exclude_none=True)

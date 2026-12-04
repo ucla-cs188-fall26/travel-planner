@@ -102,18 +102,20 @@ function layout(stops: Stop[]) {
                   }
 
                   @for (b of d.blocks; track b.stop.id) {
-                    <button class="block" [class.short]="b.height < 44" (click)="showInPlanner(b.stop)"
+                    <button class="block" [class.short]="b.height < 44" [class.transit]="b.stop.category === 'transit'"
+                            (click)="showInPlanner(b.stop)"
                             [style.top.px]="b.top" [style.height.px]="b.height" [style.--c]="b.color"
                             [style.left]="'calc(' + (b.lane * 100 / b.lanes) + '% + 3px)'"
                             [style.width]="'calc(' + (100 / b.lanes) + '% - 6px)'"
                             [matTooltip]="b.stop.title + ', ' + time(b.stop.start) + ' – ' + time(b.stop.end)"
                         >
                       <span class="bt">
-                        @if (b.stop.locked) { <mat-icon aria-label="Locked">lock</mat-icon> }
+                        @if (b.stop.category === 'transit') { <mat-icon aria-label="Public transit">directions_transit</mat-icon> }
+                        @else if (b.stop.locked) { <mat-icon aria-label="Locked">lock</mat-icon> }
                         {{ b.stop.title }}
                       </span>
                       <span class="bm">{{ time(b.stop.start) }} – {{ time(b.stop.end) }}</span>
-                      @if (b.height >= 64) { <span class="bp">{{ b.stop.place.name }}</span> }
+                      @if (b.height >= 64) { <span class="bp">{{ b.stop.transit?.summary ?? b.stop.place.name }}</span> }
                     </button>
                   }
 
@@ -158,6 +160,7 @@ function layout(stops: Stop[]) {
     .block:hover{background:color-mix(in srgb,var(--c) 21%,#fff)}
     .block:focus-visible{outline:2px solid var(--navy);outline-offset:1px}
     .block.short{flex-direction:row;align-items:center;gap:6px;padding:2px 8px}
+    .block.transit{border-left-style:dashed}
     .bt{display:flex;align-items:center;gap:3px;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     .bt mat-icon{flex-shrink:0;width:13px;height:13px;font-size:13px}
     .bm,.bp{color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -253,6 +256,7 @@ export class SchedulePage {
             // Travel time in the gap before each stop; colored amber when it's longer than the gap between stops
             const legs: Leg[] = [];
             for (let i = 1; i < stops.length; i++) {
+            if (stops[i].category === 'transit' || stops[i - 1].category === 'transit') continue;
             const leg = this.routesSvc.legInto(stops[i].id);
             const a = mins(stops[i - 1].end), b = mins(stops[i].start);
             if (!leg || b <= a) continue;

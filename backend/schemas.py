@@ -44,6 +44,17 @@ class Place(BaseModel):
     address: str | None = None
 
 
+class TransitInfo(BaseModel):
+    fromStopId: str
+    toStopId: str
+    mode: Literal["WALK", "TRANSIT", "DRIVE", "BICYCLE"] = "TRANSIT"
+    durationMinutes: int = Field(ge=0)
+    bufferMinutes: int = Field(default=10, ge=0)
+    distanceMeters: int | None = None
+    walkMinutes: int | None = None
+    summary: str | None = None
+
+
 class Stop(BaseModel):
     id: str
     day: int = Field(ge=1)
@@ -56,6 +67,7 @@ class Stop(BaseModel):
     priceRange: str | None = None
     sourceUrl: str | None = None
     notes: str | None = None
+    transit: TransitInfo | None = None
 
 
 class Trip(BaseModel):
