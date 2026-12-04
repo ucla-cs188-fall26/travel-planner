@@ -8,7 +8,10 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { AuthService } from '../core/auth';
 import { PreferencesSchema } from '../core/models';
-import { TimeField } from '../shared/time-field'
+import { TripStore } from '../core/trip-store';
+import { TripRepo } from '../core/trip-repo';
+import { TimeField } from '../shared/time-field';
+
 const INTERESTS = ['nature', 'museum', 'shopping', 'history', 'photography', 'nightlife', 'food'];
 const DIETARY = ['vegetarian', 'vegan', 'halal', 'kosher', 'gluten-free', 'nut allergy'];
 
@@ -62,6 +65,8 @@ export class ProfilePage implements OnInit {
   private db = inject(Firestore);
   private auth = inject(AuthService);
   private snack = inject(MatSnackBar);
+  private store = inject(TripStore);
+  private repo = inject(TripRepo);
   interests = INTERESTS;
   dietary = DIETARY;
   saving = signal(false);
@@ -110,6 +115,9 @@ export class ProfilePage implements OnInit {
     try {
       await updateDoc(doc(this.db, 'users', uid), { preferences });
       this.snack.open('Preferences saved', undefined, { duration: 2000 });
+      // Refresh the open trip's group preferences so the panel and planner use the new values
+      const tripId = this.store.activeTripId();
+      if (tripId) await this.repo.loadGroupPrefs(tripId);
     } finally {
       this.saving.set(false);
     }

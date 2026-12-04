@@ -126,7 +126,7 @@ export class TripList {
     this.error.set(null);
     this.store.selectTrip(id);
     this.repo.loadTripContext(id).catch(e => this.error.set(e.message));
-    if (!this.router.url.startsWith('/planner')) this.router.navigate(['/planner']);
+    if (!['/planner', '/schedule'].some(p => this.router.url.startsWith(p))) this.router.navigate(['/planner']);
   }
 
   // Save a new name or if left blank, then cancel
