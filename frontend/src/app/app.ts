@@ -17,6 +17,7 @@ import { Sidebar } from './layout/side-bar';
           <nav class="tabs">
             <a routerLink="/planner" routerLinkActive="on">Planner</a>
             <a routerLink="/profile" routerLinkActive="on">Profile</a>
+            <a routerLink="/schedule" routerLinkActive="on">Schedule</a>
           </nav>
           <div class="page"><router-outlet /></div>
         </div>
