@@ -44,17 +44,27 @@ export class RoutesService {
 
   // Flags hops where the gap between two stops is shorter than the travel time
   readonly warnings = computed<TravelWarning[]>(() => {
-    const byId = new Map(this.store.stops().map(s => [s.id, s]));
+    const stops = this.store.stops();
+    const byId = new Map(stops.map(s => [s.id, s]));
+    const transitByPair = new Map<string, Stop>();
+    for (const s of stops) {
+      if (s.category === 'transit' && s.transit) {
+        transitByPair.set(`${s.day}|${s.transit.fromStopId}|${s.transit.toStopId}`, s);
+      }
+    }
+    const mode = this.mode();
     const out: TravelWarning[] = [];
     for (const r of this.routes().values()) {
       for (const leg of r.legs) {
         const a = byId.get(leg.fromId), b = byId.get(leg.toId);
         if (!a || !b) continue;
         const gapMin = (Date.parse(b.start) - Date.parse(a.end)) / 60000;
-        const needMin = Math.ceil(leg.seconds / 60);
+        const transit = mode === 'WALK' ? transitByPair.get(`${r.day}|${leg.fromId}|${leg.toId}`)?.transit : undefined;
+        const needMin = transit ? transit.durationMinutes : Math.ceil(leg.seconds / 60);
         if (gapMin < needMin) {
+          const how = transit ? 'by public transit' : 'to get there';
           out.push({ day: r.day, fromId: a.id, toId: b.id,
-            message: `${a.title} → ${b.title}: ${needMin} min to get there, but only ${Math.max(0, Math.round(gapMin))} min between them` });
+            message: `${a.title} → ${b.title}: ${needMin} min ${how}, but only ${Math.max(0, Math.round(gapMin))} min between them` });
         }
       }
     }
@@ -79,11 +89,25 @@ export class RoutesService {
     return null;
   }
 
+  // The scheduled transit block arriving at a stop, if any
+  transitInto(stopId: string): Stop | null {
+    return this.store.stops().find(s => s.category === 'transit' && s.transit?.toStopId === stopId) ?? null;
+  }
+
+  // The scheduled transit block covering a specific hop on a day, if any
+  transitBetween(day: number, fromId: string, toId: string): Stop | null {
+    return this.store.stops().find(
+      s => s.category === 'transit' && s.day === day && s.transit?.fromStopId === fromId && s.transit?.toStopId === toId,
+    ) ?? null;
+  }
+
   private async refresh(stops: Stop[], mode: TravelMode) {
     const run = ++this.run;
     const byDay = new Map<number, Stop[]>();
     for (const s of stops) {
-      if (s.place.lat != null && s.place.lng != null) byDay.set(s.day, [...(byDay.get(s.day) ?? []), s]);
+      if (s.category !== 'transit' && s.place.lat != null && s.place.lng != null) {
+        byDay.set(s.day, [...(byDay.get(s.day) ?? []), s]);
+      }
     }
     if (byDay.size === 0) { this.routes.set(new Map()); this.loading.set(false); return; }
 

@@ -5,6 +5,7 @@ from decimal import Decimal
 import z3
 from pydantic import ValidationError
 
+from . import travel
 from .constraints import Hours, PlanningConstraints
 from .schemas import GroupPreferences, Stop, Trip
 
@@ -83,7 +84,7 @@ def prepare_constraints(raw: PlanningConstraints, trip: Trip,
 
     by_id = {a['id']: a for a in data['activities']}
     for stop in trip.stops:
-        if not stop.locked:
+        if travel.is_auto_transit(stop) or not stop.locked:
             continue
         start, end = local_start(stop.start), local_start(stop.end)
         duration = int((end - start).total_seconds() // 60)
@@ -114,11 +115,155 @@ def prepare_constraints(raw: PlanningConstraints, trip: Trip,
     return prepared
 
 
+def _snap_in_range(target: int, lo: int, hi: int, preferred_step: int) -> int:
+    target = max(lo, min(hi, target))
+    steps = (preferred_step, 5) if preferred_step > 5 else (preferred_step,)
+    for step in steps:
+        first = ((lo + step - 1) // step) * step
+        if first > hi:
+            continue
+        down = (target // step) * step
+        up = down + step
+        candidates = [c for c in (down, up) if lo <= c <= hi]
+        if candidates:
+            return min(candidates, key=lambda c: (abs(c - target), c))
+        return first
+    return target
+
+
+def _spread_schedules(dates: list[date], problem: PlanningConstraints, pinned: dict[str, tuple[str, str]],
+                      day_val: dict[int, int], start_val: dict[int, int], travel_gap) -> dict[int, int]:
+    """Spread movable activities comfortably across each day's active hours while keeping every constraint satisfied."""
+    activities = problem.activities
+    ids = {a.id: i for i, a in enumerate(activities)}
+    open_at, close_at = minutes(problem.activeHours.start), minutes(problem.activeHours.end)
+    before_edges = [(ids[e.beforeId], ids[e.afterId], e.gapMinutes) for e in problem.before]
+    before_pair = {(u, v): max(g, 0) for u, v, g in before_edges}
+
+    by_day: dict[int, list[int]] = {}
+    for i, d in day_val.items():
+        by_day.setdefault(d, []).append(i)
+
+    updated = dict(start_val)
+    for d in sorted(by_day):
+        order = sorted(by_day[d], key=lambda i: (updated[i], activities[i].id))
+        k = len(order)
+        if k == 0:
+            continue
+
+        orig_lo: list[int] = []
+        orig_hi: list[int] = []
+        for i in order:
+            a = activities[i]
+            z = updated[i]
+            is_fixed = a.fixedStart is not None or a.id in pinned
+            if is_fixed or z < open_at or z + a.durationMinutes > close_at:
+                orig_lo.append(z)
+                orig_hi.append(z)
+                continue
+            matching = [
+                (minutes(w.start), minutes(w.end))
+                for w in a.windows
+                if w.date == dates[d] and minutes(w.start) <= z and z + a.durationMinutes <= minutes(w.end)
+            ]
+            if not matching:
+                orig_lo.append(z)
+                orig_hi.append(z)
+                continue
+            w_lo, w_hi = max(matching, key=lambda pair: pair[1] - pair[0])
+            lo_i = min(z, max(w_lo, open_at))
+            hi_i = max(z, min(w_hi - a.durationMinutes, close_at - a.durationMinutes))
+            orig_lo.append(lo_i)
+            orig_hi.append(hi_i)
+
+        req_gap = [
+            max(travel_gap(activities[order[p]].id, activities[order[p + 1]].id),
+                before_pair.get((order[p], order[p + 1]), 0))
+            for p in range(k - 1)
+        ]
+
+        lo = list(orig_lo)
+        hi = list(orig_hi)
+        for p in range(1, k):
+            lo[p] = max(lo[p], lo[p - 1] + activities[order[p - 1]].durationMinutes + req_gap[p - 1])
+        for p in range(k - 2, -1, -1):
+            hi[p] = min(hi[p], hi[p + 1] - activities[order[p]].durationMinutes - req_gap[p])
+
+        cand = dict(updated)
+        p = 0
+        while p < k:
+            if lo[p] >= hi[p]:
+                cand[order[p]] = updated[order[p]]
+                p += 1
+                continue
+            seg_a = p
+            while p < k and lo[p] < hi[p]:
+                p += 1
+            seg_b = p - 1
+            m = seg_b - seg_a + 1
+
+            # Minimum tail span required from each position pos in [seg_a..seg_b] to reach seg_b's start.
+            tail_min = [0] * m
+            for idx in range(m - 2, -1, -1):
+                pos = seg_a + idx
+                tail_min[idx] = activities[order[pos]].durationMinutes + req_gap[pos] + tail_min[idx + 1]
+
+            w_lead = 0.5 if seg_a == 0 else 1.0
+            w_trail = 0.5 if seg_b == k - 1 else 1.0
+            total_slack = max(0, hi[seg_b] - (lo[seg_a] + tail_min[0]))
+            snap = 15 if total_slack >= 30 else 5
+
+            for idx in range(m):
+                pos = seg_a + idx
+                if idx == 0:
+                    min_s = lo[pos]
+                    rem_weight = w_lead + (m - 1) * 1.0 + w_trail
+                    cur_w = w_lead
+                    cap = 60 if seg_a == 0 else 90
+                else:
+                    prev_i = order[pos - 1]
+                    min_s = max(lo[pos], cand[prev_i] + activities[prev_i].durationMinutes + req_gap[pos - 1])
+                    rem_weight = (m - idx) * 1.0 + w_trail
+                    cur_w = 1.0
+                    cap = 90
+                max_s = hi[pos]
+                rem_slack = max(0, hi[seg_b] - (min_s + tail_min[idx]))
+                extra = min(cap, round(rem_slack * cur_w / rem_weight)) if rem_weight > 0 else 0
+                cand[order[pos]] = _snap_in_range(min_s + extra, min_s, max_s, snap)
+
+        # Verify every hard constraint on this day (and any connected before-edge) before committing.
+        valid = all(orig_lo[pos] <= cand[order[pos]] <= orig_hi[pos] for pos in range(k))
+        if valid:
+            for a_pos in range(k):
+                for b_pos in range(a_pos + 1, k):
+                    u, v = order[a_pos], order[b_pos]
+                    if cand[u] + activities[u].durationMinutes + travel_gap(activities[u].id, activities[v].id) > cand[v]:
+                        valid = False
+                        break
+                if not valid:
+                    break
+        if valid:
+            for u, v, g in before_edges:
+                if u in cand and v in cand and (day_val[u] == d or day_val[v] == d):
+                    if day_val[u] * 1440 + cand[u] + activities[u].durationMinutes + g > day_val[v] * 1440 + cand[v]:
+                        valid = False
+                        break
+        if valid:
+            updated = cand
+    return updated
+
+
 def solve(trip: Trip, problem: PlanningConstraints, *, pinned: dict[str, tuple[str, str]] | None = None,
           preserve_all: bool = False, timeout_ms: int = 5000) -> tuple[list[Stop], list[str]]:
     dates = trip_dates(trip)
     pinned = pinned or {}
     activities = problem.activities
+    leg_map = {(leg.fromId, leg.toId): leg for leg in problem.travelLegs}
+
+    def travel_gap(from_id: str, to_id: str) -> int:
+        leg = leg_map.get((from_id, to_id))
+        return leg.bufferedMinutes if leg is not None else problem.travelMinutes
+
     ctx = z3.Context()
     selected = [z3.Bool(f'visit_{i}', ctx=ctx) for i in range(len(activities))]
     day = [z3.Int(f'day_{i}', ctx=ctx) for i in range(len(activities))]
@@ -136,7 +281,7 @@ def solve(trip: Trip, problem: PlanningConstraints, *, pinned: dict[str, tuple[s
     def require(expression, explanation, **info):
         hard.append((expression, explanation, info))
 
-    old = {s.id: s for s in trip.stops}
+    old = {s.id: s for s in trip.stops if not travel.is_auto_transit(s)}
     ids = {a.id: i for i, a in enumerate(activities)}
     if any(key not in ids for key in pinned):
         raise PlanningError(['An edited event is missing from the saved planning constraints. Generate a new plan first.'])
@@ -176,10 +321,13 @@ def solve(trip: Trip, problem: PlanningConstraints, *, pinned: dict[str, tuple[s
     for i, a in enumerate(activities):
         for j in range(i + 1, len(activities)):
             b = activities[j]
+            gap_ab = travel_gap(a.id, b.id)
+            gap_ba = travel_gap(b.id, a.id)
+            gap_label = f'{gap_ab} min' if gap_ab == gap_ba else f'{gap_ab}/{gap_ba} min'
             require(z3.Implies(z3.And(selected[i], selected[j], day[i] == day[j]),
-                               z3.Or(start[i] + a.durationMinutes + problem.travelMinutes <= start[j],
-                                     start[j] + b.durationMinutes + problem.travelMinutes <= start[i])),
-                    f'No overlap + {problem.travelMinutes} min travel: {a.title} / {b.title}.',
+                               z3.Or(start[i] + a.durationMinutes + gap_ab <= start[j],
+                                     start[j] + b.durationMinutes + gap_ba <= start[i])),
+                    f'No overlap + {gap_label} travel: {a.title} / {b.title}.',
                     type='overlap', activities=[a.id, b.id])
     for d, dt in enumerate(dates):
         on_day = [z3.And(selected[i], day[i] == d) for i in range(len(activities))]
@@ -244,6 +392,20 @@ def solve(trip: Trip, problem: PlanningConstraints, *, pinned: dict[str, tuple[s
                 movement.append(z3.If(selected[i], z3.If(delta >= 0, delta, -delta), 0))
         optimizer.minimize(z3.Sum(movement))
     optimizer.maximize(z3.Sum([z3.If(selected[i], a.preferenceScore, 0) for i, a in enumerate(activities)]))
+    if leg_map:
+        # Minimize total daily span to cluster nearby places and reduce travel/idle gaps.
+        day_spans = []
+        for d in range(len(dates)):
+            d_min = z3.Int(f'day_min_{d}', ctx=ctx)
+            d_max = z3.Int(f'day_max_{d}', ctx=ctx)
+            span = z3.Int(f'day_span_{d}', ctx=ctx)
+            optimizer.add(d_min >= 0, d_min <= 1440, d_max >= 0, d_max <= 1440, span >= 0, span >= d_max - d_min)
+            for i, a in enumerate(activities):
+                on_d = z3.And(selected[i], day[i] == d)
+                optimizer.add(z3.Implies(on_d, d_min <= start[i]))
+                optimizer.add(z3.Implies(on_d, d_max >= start[i] + a.durationMinutes))
+            day_spans.append(span)
+        optimizer.minimize(z3.Sum(day_spans))
     optimizer.minimize(z3.Sum([z3.If(selected[i], day[i] * 1440 + start[i], 0) for i in range(len(activities))]))
     warnings = [ESTIMATE_NOTICE, *problem.assumptions]
     if optimizer.check() == z3.sat:
@@ -264,19 +426,34 @@ def solve(trip: Trip, problem: PlanningConstraints, *, pinned: dict[str, tuple[s
             warnings.append(f'{dt}: {model.eval(count, model_completion=True).as_long()} places, more than your '
                             f'pace allows ({problem.maxActivitiesPerDay}), because of must-do visits.')
 
-    result = []
+    day_val: dict[int, int] = {}
+    start_val: dict[int, int] = {}
     for i, a in enumerate(activities):
         if not z3.is_true(model.eval(selected[i])):
             continue
-        d, m = model.eval(day[i]).as_long(), model.eval(start[i]).as_long()
+        day_val[i] = model.eval(day[i]).as_long()
+        start_val[i] = model.eval(start[i]).as_long()
+
+    if not preserve_all and day_val:
+        start_val = _spread_schedules(dates, problem, pinned, day_val, start_val, travel_gap)
+
+    result = []
+    for i, a in enumerate(activities):
+        if i not in day_val:
+            continue
+        d, m = day_val[i], start_val[i]
         begin = datetime.combine(dates[d], time()) + timedelta(minutes=m)
         end = begin + timedelta(minutes=a.durationMinutes)
         is_locked = bool(a.fixedStart or a.anchorIndices or (old.get(a.id) and old[a.id].locked))
         result.append(Stop(id=a.id, day=d + 1, title=a.title, start=begin.isoformat(), end=end.isoformat(),
                            place=a.place, category=a.category, locked=is_locked,
                            priceRange=f'~USD {a.costCents / 100:.2f}/person',
-                           notes=' '.join(filter(None, [a.notes, 'Check hours and price with the venue. Travel time is an estimate.']))))
+                           notes=' '.join(filter(None, [a.notes, 'Check hours and price with the venue.'
+                                                        if leg_map else
+                                                        'Check hours and price with the venue. Travel time is an estimate.']))))
     result.sort(key=lambda s: (s.start, s.id))
     if not result:
         raise PlanningError(['No activities could be scheduled. Add feasible activity candidates.'])
+    result, transit_warnings = travel.build_transit_stops(result, problem)
+    warnings.extend(transit_warnings)
     return result, list(dict.fromkeys(warnings))

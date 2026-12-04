@@ -62,10 +62,11 @@ const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
             <div class="quiet">Nothing planned. Ask the planner to add something.</div>
           }
           @for (s of dayStops(); track s.id) {
-            <button class="row" [class.changed]="changedIds().has(s.id)" (click)="store.selectedStopId.set(s.id)">
+            <button class="row" [class.changed]="changedIds().has(s.id)" [class.transit]="s.category === 'transit'"
+                    (click)="store.selectedStopId.set(s.id)">
               <span class="t">{{ time(s.start) }}</span>
-              <span class="tick"></span>
-              <span class="what">{{ s.locked ? '🔒 ' : '' }}{{ s.title }}</span>
+              <span class="tick" [style.background]="color(s)"></span>
+              <span class="what">{{ s.category === 'transit' ? '🚇 ' : (s.locked ? '🔒 ' : '') }}{{ s.title }}</span>
             </button>
           }
         </div>
@@ -81,17 +82,24 @@ const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
         <div class="day">
           @if (!dayStops().length) { <div class="quiet">Nothing planned for this day.</div> }
           @for (s of dayStops(); track s.id; let i = $index) {
-            @if (i > 0) {
+            @if (i > 0 && s.category !== 'transit' && dayStops()[i - 1]?.category !== 'transit') {
               @if (routesSvc.legInto(s.id); as leg) {
                 <div class="leg">{{ minutes(leg.seconds) }} min {{ modeWord() }}</div>
               }
             }
-            <button class="item" [class.changed]="changedIds().has(s.id)" (click)="store.selectedStopId.set(s.id)">
+            <button class="item" [class.changed]="changedIds().has(s.id)" [class.transit]="s.category === 'transit'"
+                    (click)="store.selectedStopId.set(s.id)">
               <span class="when"><b>{{ time(s.start) }}</b><span>{{ time(s.end) }}</span></span>
               <span class="stripe" [style.background]="color(s)"></span>
               <span class="body">
-                <span class="title">{{ s.locked ? '🔒 ' : '' }}{{ s.title }}</span>
-                <span class="place">{{ s.place.name }}@if (s.priceRange) { · {{ s.priceRange }} }</span>
+                <span class="title">{{ s.category === 'transit' ? '🚇 ' : (s.locked ? '🔒 ' : '') }}{{ s.title }}</span>
+                <span class="place">
+                  @if (s.transit; as tr) {
+                    {{ tr.durationMinutes }} min transit@if (tr.walkMinutes) { (vs {{ tr.walkMinutes }} min walk) }@if (tr.summary) { · {{ tr.summary }} }
+                  } @else {
+                    {{ s.place.name }}@if (s.priceRange) { · {{ s.priceRange }} }
+                  }
+                </span>
               </span>
             </button>
           }
@@ -137,6 +145,8 @@ const WEEKDAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
 
     .day{display:flex;flex-direction:column;gap:6px}
     .item{display:flex;align-items:stretch;gap:10px;width:100%;padding:8px;border:1px solid var(--line);border-radius:10px;background:var(--card);cursor:pointer;text-align:left;font:13px var(--sans);color:var(--ink)}
+    .item.transit{border-style:dashed;background:var(--surface)}
+    .row.transit{color:var(--ink-2)}
     .item:hover{border-color:#cfc7b9}
     .when{display:flex;flex-direction:column;width:64px;font-variant-numeric:tabular-nums}
     .when span{font-size:11px;color:var(--muted)}

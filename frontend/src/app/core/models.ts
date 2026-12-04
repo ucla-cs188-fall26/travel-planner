@@ -12,6 +12,18 @@ export const PlaceSchema = z.object({
   address: z.string().optional(),
 });
 
+//Metadata attached to auto-scheduled public transit blocks
+export const TransitInfoSchema = z.object({
+  fromStopId: z.string(),
+  toStopId: z.string(),
+  mode: z.enum(['WALK', 'TRANSIT', 'DRIVE', 'BICYCLE']).default('TRANSIT'),
+  durationMinutes: z.number().int().nonnegative(),
+  bufferMinutes: z.number().int().nonnegative().default(10),
+  distanceMeters: z.number().int().nonnegative().optional(),
+  walkMinutes: z.number().int().nonnegative().optional(),
+  summary: z.string().optional(),
+});
+
 //Itinerary item shown on the calendar and map
 export const StopSchema = z.object({
   id: z.string(),
@@ -25,6 +37,7 @@ export const StopSchema = z.object({
   priceRange: z.string().optional(),  
   sourceUrl: z.string().url().optional(),
   notes: z.string().optional(),
+  transit: TransitInfoSchema.optional(),
 });
 
 //saved travel preferences of user in profile
@@ -117,7 +130,9 @@ export const ChangeResponseSchema = z.object({
 
 //generated types from schema
 export type Place = z.infer<typeof PlaceSchema>;
+export type TransitInfo = z.infer<typeof TransitInfoSchema>;
 export type Stop = z.infer<typeof StopSchema>;
+export const isAutoTransit = (stop: Stop) => stop.category === 'transit' && (!!stop.transit || stop.id.startsWith('transit:'));
 export type Preferences = z.infer<typeof PreferencesSchema>;
 export type Trip = z.infer<typeof TripSchema>;
 export type Question = z.infer<typeof QuestionSchema>;

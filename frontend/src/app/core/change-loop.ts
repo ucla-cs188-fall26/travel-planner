@@ -3,7 +3,7 @@ import { Subject, EMPTY, buffer, debounceTime, filter, switchMap, catchError, sh
 import { Api } from './api';
 import { TripStore } from './trip-store';
 import { MapsLoader } from './maps-loader';
-import { EditDiff, ChangeResponse } from './models';
+import { EditDiff, ChangeResponse, isAutoTransit } from './models';
 
 // Batch calendar edits, ask the backend to re-solve the constraints, and preview the result.
 @Injectable({ providedIn: 'root' })
@@ -72,13 +72,13 @@ export class ChangeLoop {
       return c;
     });
 
-    // Apply changes over the current stops, then fix coordinates for any new places
-    const byId = new Map(trip.stops.map(s => [s.id, s]));
+    // Apply changes over the current activity stops; auto-transit blocks are replaced by the fresh solver output
+    const byId = new Map(trip.stops.filter(s => !isAutoTransit(s)).map(s => [s.id, s]));
     changes.forEach(c => {
       const existing = byId.get(c.id);
       byId.set(c.id, existing?.title === c.title ? { ...c, place: existing.place } : c);
     });
-    const stops = [...byId.values()];
+    const stops = [...byId.values()].sort((a, b) => a.start.localeCompare(b.start) || a.id.localeCompare(b.id));
     this.store.showPreview(res.summary, stops, warnings);
     this.store.changeStatus.set('idle');
     const preview = this.store.preview();

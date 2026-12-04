@@ -64,12 +64,28 @@ class Before(ConstraintModel):
     gapMinutes: int = Field(default=0, ge=0, le=1440)
 
 
+class TravelLeg(ConstraintModel):
+    fromId: str = Field(min_length=1, max_length=64)
+    toId: str = Field(min_length=1, max_length=64)
+    mode: Literal['WALK', 'TRANSIT', 'DRIVE', 'BICYCLE'] = 'WALK'
+    durationMinutes: int = Field(ge=0, le=720)
+    bufferedMinutes: int = Field(ge=0, le=720)
+    distanceMeters: int | None = Field(default=None, ge=0)
+    walkMinutes: int | None = Field(default=None, ge=0, le=720)
+    transitSummary: str | None = Field(default=None, max_length=300)
+    estimated: bool = False
+
+
 class PlanningConstraints(ConstraintModel):
     version: Literal[1] = 1
     currency: Literal['USD'] = 'USD'
     activeHours: Hours = Field(default_factory=Hours)
     dailyBudgetCents: int | None = Field(default=None, ge=0, le=100_000_000)
     travelMinutes: int = Field(default=30, ge=0, le=180)
+    travelBufferMinutes: int = Field(default=10, ge=0, le=60)
+    walkTransitThresholdMinutes: int = Field(default=20, ge=1, le=120)
+    travelMode: Literal['WALK', 'DRIVE', 'BICYCLE'] = 'WALK'
+    travelLegs: list[TravelLeg] = Field(default_factory=list, max_length=1600)
     minActivitiesPerDay: int = Field(default=1, ge=0, le=12)
     maxActivitiesPerDay: int = Field(default=5, ge=1, le=12)
     activities: list[Activity] = Field(min_length=1, max_length=40)
@@ -79,13 +95,17 @@ class PlanningConstraints(ConstraintModel):
     @model_validator(mode='after')
     def references(self):
         ids = [a.id for a in self.activities]
-        if len(set(ids)) != len(ids):
+        id_set = set(ids)
+        if len(id_set) != len(ids):
             raise ValueError('Activity IDs must be unique.')
         if self.minActivitiesPerDay > self.maxActivitiesPerDay:
             raise ValueError('Daily minimum exceeds daily maximum.')
         for edge in self.before:
-            if edge.beforeId not in ids or edge.afterId not in ids or edge.beforeId == edge.afterId:
+            if edge.beforeId not in id_set or edge.afterId not in id_set or edge.beforeId == edge.afterId:
                 raise ValueError('Ordering references must name two different existing activities.')
+        for leg in self.travelLegs:
+            if leg.fromId not in id_set or leg.toId not in id_set or leg.fromId == leg.toId:
+                raise ValueError('Travel leg references must name two different existing activities.')
         return self
 
 

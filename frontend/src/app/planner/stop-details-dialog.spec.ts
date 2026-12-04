@@ -101,4 +101,31 @@ describe('Activity details and time editing', () => {
     await component.toggleLock();
     expect(repo.saveActiveStops).not.toHaveBeenCalled();
   });
+
+  it('shows auto-scheduled transit blocks as read-only with route details', () => {
+    const transitStop: Stop = {
+      id: 'transit:a->b', day: 1, title: 'Transit to Louvre',
+      start: '2026-11-20T10:00:00', end: '2026-11-20T10:22:00',
+      place: { name: 'Eiffel Tower → Louvre' }, category: 'transit', locked: false,
+      notes: 'Public transit (~22 min + 10 min buffer; walking takes ~45 min).',
+      transit: { fromStopId: 'a', toStopId: 'b', mode: 'TRANSIT', durationMinutes: 22, bufferMinutes: 10, walkMinutes: 45, summary: 'Metro Line 1' },
+    };
+    TestBed.resetTestingModule();
+    TestBed.configureTestingModule({ imports: [StopDetailsDialog], providers: [
+      { provide: MAT_DIALOG_DATA, useValue: { tripId: trip.id, startDate: trip.startDate, endDate: trip.endDate, stop: transitStop } },
+      { provide: MatDialogRef, useValue: ref },
+      { provide: TripRepo, useValue: repo }, { provide: ChangeLoop, useValue: change },
+    ] });
+    const s = TestBed.inject(TripStore);
+    s.upsertTrip({ ...structuredClone(trip), stops: [transitStop] });
+    s.selectTrip(trip.id);
+    const fixture = TestBed.createComponent(StopDetailsDialog);
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    expect(el.textContent).toContain('Transit to Louvre');
+    expect(el.textContent).toContain('22 min transit');
+    expect(el.textContent).toContain('Metro Line 1');
+    expect(el.querySelector('input[type="date"]')).toBeNull();
+    expect(el.textContent).not.toContain('Save time');
+  });
 });

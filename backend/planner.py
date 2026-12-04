@@ -5,7 +5,7 @@ import uuid
 
 from pydantic import ValidationError
 
-from . import llm, resolution
+from . import llm, resolution, travel
 from .constraints import Extraction, InitialExtraction, PlanningConstraints, SuggestionProposal
 from .schemas import ChangeRequest, ChangeResponse, ChatRequest, ChatResponse, PlaceSuggestion, Question, Trip
 from .solver import PlanningError, local_start, solve, trip_dates
@@ -31,6 +31,10 @@ Rules:
   Otherwise they are ESTIMATES: end that activity's notes with "Hours and price unconfirmed." (or "Hours unconfirmed."
   / "Price unconfirmed." if only one is), never state them as fact in notes or reply, and list them in assumptions.
   Keep every activity's notes to one short sentence, plus any unconfirmed label.
+  Give every sight, museum, market, park, neighborhood walk, and activity a relaxed duration of AT LEAST 120 minutes
+  (typically 120–180 min; major museums/theme parks 150–240 min), and sit-down meals 90–120 minutes, unless the user
+  explicitly requests a shorter visit or the venue's opening window is shorter. Prefer fewer, unhurried stops per day
+  over cramming short 1-hour visits.
   Durations and the uniform travel buffer are always ESTIMATES. Do not put URLs, links or citations in the JSON.
   Never fabricate citations, place IDs or coordinates. place needs only a real-world name/address.
 - All costCents and dailyBudgetCents are USD cents PER PERSON. Convert estimates to USD.
@@ -50,7 +54,8 @@ Rules:
 - Preserve IDs, names, durations and dates/times of ALL trip.stops with locked=true and include each
   as required=true with its original fixedStart and an estimated cost. Do not rename or omit their IDs.
   Keep other existing activity IDs when referring to the same activity.
-- Active hours default 09:00–18:00 and travelMinutes defaults 30 if unspecified; list these assumptions.
+- Active hours default 09:00–18:00 and fallback travelMinutes defaults 30 if live route lookup is unavailable; list these assumptions.
+  Never include auto-generated transit stops (category="transit") as activities.
   Honor group activeHours, budgetPerDay and pace. Relaxed/balanced/packed caps are 3/5/7 visits per day.
   Budget and availability are hard. Dietary/accessibility constraints require suitable candidates;
   disclose that suitability is estimated and must be confirmed, or ask a question if uncertain.
@@ -71,21 +76,55 @@ Rules:
 """
 
 
+MIN_RELAXED_DURATION_MINUTES = 120
+MIN_FOOD_DURATION_MINUTES = 90
+
+
+def _relax_extracted_durations(extraction: Extraction, trip: Trip) -> Extraction:
+    """Keep newly extracted non-locked, non-fixed visits unhurried when their opening windows allow it."""
+    if extraction.status != 'ready' or extraction.constraints is None:
+        return extraction
+    locked_ids = {s.id for s in trip.stops if s.locked}
+    data = extraction.constraints.model_dump(mode='json')
+    changed = False
+    for a in data['activities']:
+        if a['id'] in locked_ids or a.get('fixedStart') is not None or a.get('category') == 'transit':
+            continue
+        target = MIN_FOOD_DURATION_MINUTES if a.get('category') == 'food' else MIN_RELAXED_DURATION_MINUTES
+        if a['durationMinutes'] >= target:
+            continue
+        # Only widen if every visit window for this activity can fit the relaxed duration.
+        window_spans = [
+            (int(w['end'][:2]) * 60 + int(w['end'][3:5])) - (int(w['start'][:2]) * 60 + int(w['start'][3:5]))
+            for w in a['windows']
+        ]
+        if window_spans and min(window_spans) >= target:
+            a['durationMinutes'] = target
+            changed = True
+    if not changed:
+        return extraction
+    return extraction.model_copy(update={'constraints': PlanningConstraints.model_validate(data)})
+
+
 def extract(request: ChatRequest) -> Extraction:
     group = None
     if request.groupPreferences:
         group = request.groupPreferences.model_dump(exclude_none=True)
         for member in group['members']:
             member.pop('uid', None)
+    trip_data = request.trip.model_dump(exclude={'ownerId', 'memberIds'}, exclude_none=True)
+    if request.trip.stops:
+        trip_data['stops'] = [s.model_dump(exclude_none=True) for s in request.trip.stops if not travel.is_auto_transit(s)]
     context = {
         'message': request.message,
-        'trip': request.trip.model_dump(exclude={'ownerId', 'memberIds'}, exclude_none=True),
+        'trip': trip_data,
         'groupPreferences': group,
         'recentMessages': [m.model_dump(exclude={'id', 'createdAt'}) for m in request.recentMessages[-10:]],
     }
     schema = Extraction if request.trip.stops else InitialExtraction
-    return llm.ask_json(EXTRACTION_INSTRUCTIONS + '\nREQUEST DATA:\n' + json.dumps(context, ensure_ascii=False),
-                        schema, web=True)
+    extracted = llm.ask_json(EXTRACTION_INSTRUCTIONS + '\nREQUEST DATA:\n' + json.dumps(context, ensure_ascii=False),
+                             schema, web=True)
+    return _relax_extracted_durations(extracted, request.trip)
 
 
 def timed_solve(label: str, *args, **kwargs):
@@ -150,6 +189,7 @@ def conflict_response(exc: PlanningError, details: dict, *, raw: PlanningConstra
 
 
 def finish_plan(problem, stops, warnings, details, reply) -> ChatResponse:
+    stops = travel.attach_transit_summaries(stops)
     details.update(plannerConstraints=problem.model_dump(mode='json', exclude_none=True),
                    plannerWarnings=warnings, pendingProposal=None, pendingResolution=None)
     return ChatResponse(status='ready', reply=reply, extracted=details, itinerary=stops, warnings=warnings)
@@ -181,12 +221,15 @@ def decide_suggestions(request: ChatRequest) -> ChatResponse:
             a['required'] = True
     kept = {a['id'] for a in data['activities']}
     data['before'] = [e for e in data['before'] if e['beforeId'] in kept and e['afterId'] in kept]
+    data['travelLegs'] = [l for l in data.get('travelLegs', []) if l['fromId'] in kept and l['toId'] in kept]
     raw = PlanningConstraints.model_validate(data)
+    raw, travel_warnings = travel.enrich_travel(raw, request.trip)
     try:
         problem = resolution.prepare(raw, request.trip, request.groupPreferences)
         stops, warnings = timed_solve('suggestions', request.trip, problem)
     except PlanningError as exc:
         return conflict_response(exc, {}, raw=raw, request=request, stage='final')
+    warnings = list(dict.fromkeys([*warnings, *travel_warnings]))
     details = {'acceptedSuggestionIds': sorted(accepted)}
     return finish_plan(problem, stops, warnings, details,
                        'Your itinerary is ready, including your must-dos and the places you selected.'
@@ -206,14 +249,17 @@ def chat(request: ChatRequest) -> ChatResponse:
     details['pendingResolution'] = None
     if extraction.status == 'gathering':
         return ChatResponse(status='gathering', reply=extraction.reply, question=extraction.question, extracted=details)
+    trip_with_details = request.trip.model_copy(update={'details': {**request.trip.details, **details}})
+    enriched, travel_warnings = travel.enrich_travel(extraction.constraints, trip_with_details)
     try:
-        problem = resolution.prepare(extraction.constraints, request.trip, request.groupPreferences)
+        problem = resolution.prepare(enriched, request.trip, request.groupPreferences)
         stops, warnings = timed_solve('chat', request.trip, problem)
     except PlanningError as exc:
-        return conflict_response(exc, details, raw=extraction.constraints, request=request,
+        return conflict_response(exc, details, raw=enriched, request=request,
                                  stage='final' if request.trip.stops else 'initial')
     if not request.trip.stops:
         return offer_suggestions(problem, request, details, extraction.reply)
+    warnings = list(dict.fromkeys([*warnings, *travel_warnings]))
     return finish_plan(problem, stops, warnings, details, extraction.reply)
 
 
@@ -227,6 +273,7 @@ def offer_suggestions(problem: PlanningConstraints, request: ChatRequest, detail
                           if a['id'] in offered or a['required'] or a['anchorIndices'] or a['fixedStart']]
     kept = {a['id'] for a in data['activities']}
     data['before'] = [e for e in data['before'] if e['beforeId'] in kept and e['afterId'] in kept]
+    data['travelLegs'] = [l for l in data.get('travelLegs', []) if l['fromId'] in kept and l['toId'] in kept]
     problem = PlanningConstraints.model_validate(data)
     trip = request.trip.model_copy(update={'details': {**request.trip.details, **details}})
     proposal = SuggestionProposal(id=str(uuid.uuid4()), context=proposal_context(trip, request.groupPreferences),
@@ -245,17 +292,20 @@ def resolve_pick(request: ChatRequest, pending: dict, decision: dict) -> ChatRes
     details = {'groupDecisions': decisions, 'pendingResolution': None}
     trip = request.trip.model_copy(update={'details': {**request.trip.details, **details}})
     request = request.model_copy(update={'trip': trip})
+    is_initial = pending.get('stage') == 'initial' and not trip.stops
     try:
         raw = PlanningConstraints.model_validate(pending['raw'])
+        raw, travel_warnings = travel.enrich_travel(raw, trip)
         problem = resolution.prepare(raw, trip, request.groupPreferences)
         stops, warnings = timed_solve('pick', trip, problem)
     except ValidationError as exc:
         raise PlanningError(['That choice is no longer available. Send your request again.']) from exc
     except PlanningError as exc:
         return conflict_response(exc, details, raw=raw, request=request, stage=pending.get('stage', 'final'))
-    if pending.get('stage') == 'initial' and not trip.stops:
+    if is_initial:
         return offer_suggestions(problem, request, details,
                                  'Got it, I updated the plan with your choice. Pick any extra places you would like to add.')
+    warnings = list(dict.fromkeys([*warnings, *travel_warnings]))
     return finish_plan(problem, stops, warnings, details, 'Got it, I updated your itinerary with that choice.')
 
 
@@ -267,18 +317,23 @@ def change(request: ChangeRequest) -> ChangeResponse:
         problem = PlanningConstraints.model_validate(raw)
     except ValidationError as exc:
         raise PlanningError(['Saved planning constraints are invalid. Generate a new plan in chat.']) from exc
-    current = {s.id: s for s in request.trip.stops}
-    if len(current) != len(request.trip.stops):
+    auto_transit_ids = {s.id for s in request.trip.stops if travel.is_auto_transit(s)}
+    activity_stops = [s for s in request.trip.stops if s.id not in auto_transit_ids]
+    current = {s.id: s for s in activity_stops}
+    if len(current) != len(activity_stops):
         raise PlanningError(['Calendar event IDs must be unique.'])
     candidates = {a.id: a for a in problem.activities}
     if any(sid not in candidates for sid in current):
         raise PlanningError(['The calendar contains an event without planning constraints. Generate a new plan.'])
-    # Changes must not add or remove visits: the existing preview UI merges stops by ID.
+    # Changes must not add or remove activity visits: auto-transit blocks are regenerated from the new schedule.
     data = problem.model_dump(mode='json')
     data['activities'] = [a for a in data['activities'] if a['id'] in current]
     data['before'] = [e for e in data['before'] if e['beforeId'] in current and e['afterId'] in current]
+    data['travelLegs'] = [l for l in data.get('travelLegs', []) if l['fromId'] in current and l['toId'] in current]
     pinned = {}
     for diff in request.diff:
+        if diff.stopId in auto_transit_ids:
+            raise PlanningError(['Public transit blocks are scheduled automatically. Adjust the surrounding activities instead.'])
         stop = current.get(diff.stopId)
         if stop is None or stop.start != diff.to.start or stop.end != diff.to.end:
             raise PlanningError(['The edit does not match the current calendar event. Retry the change.'])
@@ -294,7 +349,10 @@ def change(request: ChangeRequest) -> ChangeResponse:
         problem = PlanningConstraints.model_validate(data)
     except ValidationError as exc:
         raise PlanningError(['Edited activities must last 15–720 minutes and stay within one day.']) from exc
+    problem, travel_warnings = travel.enrich_travel(problem, request.trip)
     problem = resolution.prepare(problem, request.trip, request.groupPreferences)
     stops, warnings = timed_solve('change', request.trip, problem, pinned=pinned, preserve_all=True)
+    stops = travel.attach_transit_summaries(stops)
+    warnings = list(dict.fromkeys([*warnings, *travel_warnings]))
     return ChangeResponse(summary='Kept your edited times and locked visits, then adjusted the other activities to satisfy the constraints.',
                           changes=stops, warnings=warnings)

@@ -10,8 +10,9 @@ import { TripStore } from '../core/trip-store';
 import { TripRepo } from '../core/trip-repo';
 import { ChangeLoop } from '../core/change-loop';
 import { RoutesService } from '../core/routes';
-import { Stop } from '../core/models';
+import { Stop, isAutoTransit } from '../core/models';
 import { TimeField } from '../shared/time-field';
+import { timeOf } from '../core/time';
 
 export interface StopDetailsData {
   tripId: string;
@@ -38,57 +39,76 @@ function clockMinutes(value: string): number {
           <div class="meta">
             Day {{ s.day }}
             @if (s.priceRange) { · {{ s.priceRange }} }
-            @if (legIn(); as leg) { · {{ travelMinutes(leg.seconds) }} min from previous stop } 
+            @if (isTransitBlock()) {
+              · {{ time(s.start) }} – {{ time(s.end) }}
+              @if (s.transit; as tr) {
+                · {{ tr.durationMinutes }} min transit (+{{ tr.bufferMinutes }} min buffer)
+                @if (tr.walkMinutes) { · {{ tr.walkMinutes }} min walk }
+              }
+            } @else if (transitIn(); as trStop) {
+              · {{ trStop.transit?.durationMinutes }} min public transit from previous stop
+            } @else if (legIn(); as leg) {
+              · {{ travelMinutes(leg.seconds) }} min from previous stop
+            }
           </div>
+          @if (s.transit?.summary) {
+            <p class="notice transit-route">🚇 Suggested route: {{ s.transit!.summary }}</p>
+          }
           @for (w of travelWarnings(); track w.fromId + w.toId) {
             <p class="notice travel">⚠️ {{ w.message }}</p>
           }
           @if (s.notes) { <p class="notes">{{ s.notes }}</p> }
           @if (s.sourceUrl) { <a [href]="s.sourceUrl" target="_blank" rel="noopener">View source ↗</a> }
 
-          <div class="time-heading">Date & time</div>
-          <p class="time-help">All times are local to your destination.</p>
-          @if (blocked()) {
-            <p class="notice">Finish the current planning request or accept/revert the calendar change before editing.</p>
-          } @else if (s.locked) {
-            <p class="notice">This activity's time is locked. Unlock it below to change the date or time.</p>
-          }
-          <mat-form-field class="date">
-            <mat-label>Date</mat-label>
-            <input matInput type="date" formControlName="date" [min]="data.startDate" [max]="data.endDate"
-                   [readonly]="s.locked || blocked() || saving()" />
-          </mat-form-field>
-          <div class="times">
-            <div class="tfield">
-              <span class="tlabel">Start time</span>
-              <app-time-field formControlName="startTime" [readonly]="s.locked || blocked() || saving()" />
+          @if (isTransitBlock()) {
+            <p class="notice">This public transit block is scheduled automatically when walking takes more than 20 minutes. Edit the surrounding activities to adjust the schedule.</p>
+          } @else {
+            <div class="time-heading">Date & time</div>
+            <p class="time-help">All times are local to your destination.</p>
+            @if (blocked()) {
+              <p class="notice">Finish the current planning request or accept/revert the calendar change before editing.</p>
+            } @else if (s.locked) {
+              <p class="notice">This activity's time is locked. Unlock it below to change the date or time.</p>
+            }
+            <mat-form-field class="date">
+              <mat-label>Date</mat-label>
+              <input matInput type="date" formControlName="date" [min]="data.startDate" [max]="data.endDate"
+                     [readonly]="s.locked || blocked() || saving()" />
+            </mat-form-field>
+            <div class="times">
+              <div class="tfield">
+                <span class="tlabel">Start time</span>
+                <app-time-field formControlName="startTime" [readonly]="s.locked || blocked() || saving()" />
+              </div>
+              <div class="tfield">
+                <span class="tlabel">End time</span>
+                <app-time-field formControlName="endTime" [readonly]="s.locked || blocked() || saving()" />
+              </div>
             </div>
-            <div class="tfield">
-              <span class="tlabel">End time</span>
-              <app-time-field formControlName="endTime" [readonly]="s.locked || blocked() || saving()" />
-            </div>
-          </div>
-          @if (form.errors?.['dateRange']) {
-            <p class="error" role="alert">Choose a date within this trip ({{ data.startDate }}–{{ data.endDate }}).</p>
-          } @else if (form.errors?.['duration']) {
-            <p class="error" role="alert">End time must be after start time. Activities must last 15 minutes to 12 hours on the same day.</p>
-          } @else if (form.valid) {
-            <div class="duration">Duration: {{ durationMinutes() }} minutes</div>
+            @if (form.errors?.['dateRange']) {
+              <p class="error" role="alert">Choose a date within this trip ({{ data.startDate }}–{{ data.endDate }}).</p>
+            } @else if (form.errors?.['duration']) {
+              <p class="error" role="alert">End time must be after start time. Activities must last 15 minutes to 12 hours on the same day.</p>
+            } @else if (form.valid) {
+              <div class="duration">Duration: {{ durationMinutes() }} minutes</div>
+            }
+            <button mat-button type="button" class="lock" (click)="toggleLock()"
+                    [disabled]="blocked() || saving() || (!s.locked && timeChanged())">
+              <mat-icon>{{ s.locked ? 'lock_open' : 'lock' }}</mat-icon>
+              {{ s.locked ? 'Unlock time' : 'Lock this time' }}
+            </button>
+            @if (!s.locked && timeChanged()) { <p class="time-help">Save your time changes before locking this activity.</p> }
           }
-          <button mat-button type="button" class="lock" (click)="toggleLock()"
-                  [disabled]="blocked() || saving() || (!s.locked && timeChanged())">
-            <mat-icon>{{ s.locked ? 'lock_open' : 'lock' }}</mat-icon>
-            {{ s.locked ? 'Unlock time' : 'Lock this time' }}
-          </button>
-          @if (!s.locked && timeChanged()) { <p class="time-help">Save your time changes before locking this activity.</p> }
         }
         @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
       </mat-dialog-content>
       <mat-dialog-actions align="end">
         <button mat-button type="button" mat-dialog-close [disabled]="saving()">Close</button>
-        <button mat-flat-button type="submit" [disabled]="form.invalid || !timeChanged() || stop()?.locked || blocked() || saving()">
-          {{ saving() ? 'Saving…' : 'Save time' }}
-        </button>
+        @if (!isTransitBlock()) {
+          <button mat-flat-button type="submit" [disabled]="form.invalid || !timeChanged() || stop()?.locked || blocked() || saving()">
+            {{ saving() ? 'Saving…' : 'Save time' }}
+          </button>
+        }
       </mat-dialog-actions>
     </form>`,
   styles: [`
@@ -114,15 +134,18 @@ export class StopDetailsDialog {
   private change = inject(ChangeLoop);
   private routesSvc = inject(RoutesService);
   private fb = inject(FormBuilder);
+  readonly time = timeOf;
   readonly saving = signal(false);
   readonly error = signal<string | null>(null);
   readonly stop = computed(() => this.store.activeTripId() === this.data.tripId
     ? this.store.stops().find(s => s.id === this.data.stop.id) ?? null : null);
-  readonly blocked = computed(() => !this.stop() || this.store.loading() || !!this.store.preview()
+  readonly isTransitBlock = computed(() => { const s = this.stop(); return !!s && isAutoTransit(s); });
+  readonly blocked = computed(() => !this.stop() || this.isTransitBlock() || this.store.loading() || !!this.store.preview()
     || this.store.changeStatus() !== 'idle');
 
   // hop arriving at this stop, and travel warnings that involve it
-  readonly legIn = computed(() => { const s = this.stop(); return s ? this.routesSvc.legInto(s.id) : null; });
+  readonly transitIn = computed(() => { const s = this.stop(); return s && !isAutoTransit(s) ? this.routesSvc.transitInto(s.id) : null; });
+  readonly legIn = computed(() => { const s = this.stop(); return s && !isAutoTransit(s) ? this.routesSvc.legInto(s.id) : null; });
   readonly travelWarnings = computed(() => {
     const s = this.stop();
     return s ? this.routesSvc.warnings().filter(w => w.fromId === s.id || w.toId === s.id) : [];
