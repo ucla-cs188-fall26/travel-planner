@@ -132,13 +132,18 @@ def _snap_in_range(target: int, lo: int, hi: int, preferred_step: int) -> int:
 
 
 def _spread_schedules(dates: list[date], problem: PlanningConstraints, pinned: dict[str, tuple[str, str]],
-                      day_val: dict[int, int], start_val: dict[int, int], travel_gap) -> dict[int, int]:
+                      day_val: dict[int, int], start_val: dict[int, int], travel_gap,
+                      old: dict[str, Stop] | None = None) -> dict[int, int]:
     """Spread movable activities comfortably across each day's active hours while keeping every constraint satisfied."""
     activities = problem.activities
     ids = {a.id: i for i, a in enumerate(activities)}
     open_at, close_at = minutes(problem.activeHours.start), minutes(problem.activeHours.end)
     before_edges = [(ids[e.beforeId], ids[e.afterId], e.gapMinutes) for e in problem.before]
     before_pair = {(u, v): max(g, 0) for u, v, g in before_edges}
+    old_pos: dict[str, tuple[int, int]] = {}
+    for sid, stop in (old or {}).items():
+        prev = local_start(stop.start)
+        old_pos[sid] = ((prev.date() - dates[0]).days, prev.hour * 60 + prev.minute)
 
     by_day: dict[int, list[int]] = {}
     for i, d in day_val.items():
@@ -156,7 +161,8 @@ def _spread_schedules(dates: list[date], problem: PlanningConstraints, pinned: d
         for i in order:
             a = activities[i]
             z = updated[i]
-            is_fixed = a.fixedStart is not None or a.id in pinned
+            kept_existing = old_pos.get(a.id) == (d, z)
+            is_fixed = a.fixedStart is not None or a.id in pinned or kept_existing
             if is_fixed or z < open_at or z + a.durationMinutes > close_at:
                 orig_lo.append(z)
                 orig_hi.append(z)
@@ -382,16 +388,25 @@ def solve(trip: Trip, problem: PlanningConstraints, *, pinned: dict[str, tuple[s
     for terms in ([o for _, o in budget_breaks], [m for _, m in hour_breaks], [e for _, e, _ in pace_breaks]):
         if terms:
             optimizer.minimize(z3.Sum(terms))
-    if preserve_all:
-        movement = []
+    old_day_shifts = []
+    old_movement = []
+    if old:
         for i, a in enumerate(activities):
             if a.id in old:
                 previous = local_start(old[a.id].start)
-                offset = (previous.date() - dates[0]).days * 1440 + previous.hour * 60 + previous.minute
+                prev_day = (previous.date() - dates[0]).days
+                offset = prev_day * 1440 + previous.hour * 60 + previous.minute
                 delta = day[i] * 1440 + start[i] - offset
-                movement.append(z3.If(selected[i], z3.If(delta >= 0, delta, -delta), 0))
-        optimizer.minimize(z3.Sum(movement))
+                old_day_shifts.append(z3.If(z3.And(selected[i], day[i] != prev_day), 1, 0))
+                old_movement.append(z3.If(selected[i], z3.If(delta >= 0, delta, -delta), 0))
+    if preserve_all and old_movement:
+        optimizer.minimize(z3.Sum(old_movement))
     optimizer.maximize(z3.Sum([z3.If(selected[i], a.preferenceScore, 0) for i, a in enumerate(activities)]))
+    if not preserve_all and old:
+        if old_day_shifts:
+            optimizer.minimize(z3.Sum(old_day_shifts))
+        if old_movement:
+            optimizer.minimize(z3.Sum(old_movement))
     if leg_map:
         # Minimize total daily span to cluster nearby places and reduce travel/idle gaps.
         day_spans = []
@@ -435,7 +450,7 @@ def solve(trip: Trip, problem: PlanningConstraints, *, pinned: dict[str, tuple[s
         start_val[i] = model.eval(start[i]).as_long()
 
     if not preserve_all and day_val:
-        start_val = _spread_schedules(dates, problem, pinned, day_val, start_val, travel_gap)
+        start_val = _spread_schedules(dates, problem, pinned, day_val, start_val, travel_gap, old=old)
 
     result = []
     for i, a in enumerate(activities):

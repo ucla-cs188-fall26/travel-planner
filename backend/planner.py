@@ -53,6 +53,10 @@ Rules:
   An anchor means a required visit, not a fixed appointment unless a date/time is explicitly specified.
 - Preserve IDs, names, durations and dates/times of ALL trip.stops with locked=true and include each
   as required=true with its original fixedStart and an estimated cost. Do not rename or omit their IDs.
+  When trip.stops is non-empty, also keep ALL other existing scheduled stops (preserving their IDs, places,
+  durations, and current day/windows) as required=true unless the user explicitly asks to remove, replace,
+  or reschedule them. If the user asks to add or suggest places for a specific date, restrict the new
+  candidates' windows to that requested date and do not alter stops on other dates.
   Keep other existing activity IDs when referring to the same activity.
 - Active hours default 09:00–18:00 and fallback travelMinutes defaults 30 if live route lookup is unavailable; list these assumptions.
   Never include auto-generated transit stops (category="transit") as activities.
@@ -62,15 +66,23 @@ Rules:
 - Do not encode overnight hotel stays as daytime activities. Overnight events are not supported yet.
 - minActivitiesPerDay defaults to 1; only use 0 for explicit rest/travel-only days, and explain assumptions.
 - Never relax required constraints or suppress conflicting requirements to make the problem satisfiable.
-- Before the FIRST itinerary (trip.stops is empty), include 3–6 OPTIONAL real places BEYOND the anchors
-  and activities explicitly required by the user. For long trips, include enough choices for the trip days,
-  within the 20-activity limit. Use interests, member preferences, destination and nearby locations to suggest
-  a varied set of places, not just additional versions of the same anchors. Each extra must have required=false,
-  no anchorIndices and no fixedStart. The user will choose extras in chat BEFORE a schedule is generated.
-  Return status=ready WITH the candidate constraints for this initial proposal; the server will display the
-  place-choice cards first. Do not return a gathering question asking which places they want instead of cards.
-  Explain each optional place's appeal in notes in one short user-facing sentence, plus any unconfirmed label. Do not claim the schedule
-  is ready in your reply: invite the user to select places. Only explicit user requirements are required=true.
+- Selectable place-choice cards (offerChoices):
+  - Before the FIRST itinerary (trip.stops is empty), set offerChoices=true and include 3–6 OPTIONAL real places
+    BEYOND the anchors and activities explicitly required by the user (within the 20-activity limit). Use interests,
+    member preferences, destination and nearby locations to suggest a varied set of places, not just additional
+    versions of the same anchors. Each extra must have required=false, no anchorIndices and no fixedStart.
+    Return status=ready WITH the candidate constraints; the server will display selectable place-choice cards first.
+    Do not return a gathering question asking which places they want instead of cards. Do not claim the schedule is
+    ready in your reply: invite the user to select places.
+  - When trip.stops is ALREADY non-empty:
+    - If the user asks for a list of options, ideas, or recommendations to choose from (e.g. "give me more activities
+      around the area", "what else could we do on Monday?"), set offerChoices=true, keep existing stops as
+      required=true, add 3–6 NEW candidate places with required=false (no anchorIndices, no fixedStart) scoped to
+      the requested date/area, and invite the user to tick the selectable cards in chat.
+    - If the user asks you to directly add, fill, swap, move, or remove places (e.g. "add whatever you think fits
+      best on Monday", "move lunch to 1pm"), set offerChoices=false and mark the places to include as required=true
+      so the planner proposes the updated schedule directly. Do NOT mention selectable cards when offerChoices=false.
+  Explain each optional place's appeal in notes in one short user-facing sentence, plus any unconfirmed label.
 - assumptions must be brief, user-relevant uncertainties or travel/budget assumptions. Do not include internal
   field names, solver status, JSON/cents conversions, or explanations of why you selected a response status.
 """
@@ -144,25 +156,53 @@ def timed_solve(label: str, *args, **kwargs):
 def proposal_context(trip: Trip, group) -> str:
     ignored = {'pendingProposal', 'plannerConstraints', 'plannerWarnings', 'acceptedSuggestionIds',
                'pendingResolution'}
+    stops = [[s.id, s.start, s.end, s.locked] for s in trip.stops if not travel.is_auto_transit(s)]
     context = {'tripId': trip.id, 'startDate': trip.startDate, 'endDate': trip.endDate,
-               'anchors': trip.anchors, 'overrides': trip.overrides,
+               'anchors': trip.anchors, 'overrides': trip.overrides, 'stops': stops,
                'details': {k: v for k, v in trip.details.items() if k not in ignored},
                'group': group.model_dump(mode='json') if group else None}
     return hashlib.sha256(json.dumps(context, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def additional_activities(problem: PlanningConstraints, trip: Trip):
+def _existing_stop_ids(trip: Trip) -> set[str]:
+    return {s.id for s in trip.stops if not travel.is_auto_transit(s)}
+
+
+def additional_activities(problem: PlanningConstraints, trip: Trip, *, include_new_required: bool = False):
     def name(value):
         return ' '.join(value.casefold().split())
+    existing_stops = [s for s in trip.stops if not travel.is_auto_transit(s)]
+    existing_ids = {s.id for s in existing_stops}
+    existing_places = {name(s.place.name) for s in existing_stops} | {name(s.title) for s in existing_stops}
     anchor_places = {name(a.place.name) for a in problem.activities if a.anchorIndices}
-    seen = anchor_places | {name(a) for a in trip.anchors}
+    seen = anchor_places | {name(a) for a in trip.anchors} | existing_places
     extra = []
     for a in problem.activities:
         place = name(a.place.name)
-        if not a.required and not a.anchorIndices and a.fixedStart is None and place and place not in seen:
+        is_optional = (not a.required) or (include_new_required and a.id not in existing_ids)
+        if is_optional and a.id not in existing_ids and not a.anchorIndices and a.fixedStart is None and place and place not in seen:
             extra.append(a)
             seen.add(place)
     return extra
+
+
+def _reply_mentions_cards(reply: str) -> bool:
+    text = reply.casefold()
+    return any(phrase in text for phrase in ('selectable card', 'tick the ones', 'place-choice card', 'choose which'))
+
+
+def _prepare_choice_candidates(constraints: PlanningConstraints, trip: Trip) -> PlanningConstraints:
+    """When offering choices on an existing itinerary, ensure new non-anchor candidates are optional before feasibility check."""
+    existing_ids = _existing_stop_ids(trip)
+    if not existing_ids:
+        return constraints
+    data = constraints.model_dump(mode='json')
+    changed = False
+    for a in data['activities']:
+        if a['id'] not in existing_ids and not a['anchorIndices'] and a.get('fixedStart') is None and a['required']:
+            a['required'] = False
+            changed = True
+    return PlanningConstraints.model_validate(data) if changed else constraints
 
 
 def conflict_response(exc: PlanningError, details: dict, *, raw: PlanningConstraints | None = None,
@@ -201,7 +241,7 @@ def decide_suggestions(request: ChatRequest) -> ChatResponse:
         proposal = SuggestionProposal.model_validate(request.trip.details.get('pendingProposal'))
     except ValidationError as exc:
         raise PlanningError(['These suggestions are no longer available. Request a new proposal.']) from exc
-    if request.trip.stops or decision.proposalId != proposal.id:
+    if decision.proposalId != proposal.id:
         raise PlanningError(['This proposal is no longer current. Use the latest place suggestions.'])
     if proposal.context != proposal_context(request.trip, request.groupPreferences):
         raise PlanningError(['Trip details or group preferences changed. Request fresh place suggestions before building the itinerary.'])
@@ -212,12 +252,18 @@ def decide_suggestions(request: ChatRequest) -> ChatResponse:
         raise PlanningError(['Select only places from the current proposal.'])
     if (decision.action == 'accept' and not accepted) or (decision.action == 'skip' and accepted):
         raise PlanningError(['Select at least one place, or explicitly skip the suggested places.'])
+    has_existing = bool(_existing_stop_ids(request.trip))
+    if has_existing and decision.action == 'skip':
+        return ChatResponse(status='gathering',
+                            reply='Got it — I kept your current itinerary unchanged.',
+                            extracted={'pendingProposal': None, 'pendingResolution': None})
     data = proposal.constraints.model_dump(mode='json')
     data['activities'] = [a for a in data['activities'] if a['id'] not in offered or a['id'] in accepted]
     if not data['activities']:
         raise PlanningError(['Choose at least one suggested place before creating an itinerary.'])
+    existing_ids = _existing_stop_ids(request.trip)
     for a in data['activities']:
-        if a['id'] in accepted:
+        if a['id'] in accepted or a['id'] in existing_ids:
             a['required'] = True
     kept = {a['id'] for a in data['activities']}
     data['before'] = [e for e in data['before'] if e['beforeId'] in kept and e['afterId'] in kept]
@@ -231,9 +277,13 @@ def decide_suggestions(request: ChatRequest) -> ChatResponse:
         return conflict_response(exc, {}, raw=raw, request=request, stage='final')
     warnings = list(dict.fromkeys([*warnings, *travel_warnings]))
     details = {'acceptedSuggestionIds': sorted(accepted)}
-    return finish_plan(problem, stops, warnings, details,
-                       'Your itinerary is ready, including your must-dos and the places you selected.'
-                       if accepted else 'Your itinerary is ready using your existing requirements, without the suggested extras.')
+    if has_existing:
+        reply = 'Here is the updated schedule with the places you selected. Review and apply the proposed changes when ready.'
+    elif accepted:
+        reply = 'Your itinerary is ready, including your must-dos and the places you selected.'
+    else:
+        reply = 'Your itinerary is ready using your existing requirements, without the suggested extras.'
+    return finish_plan(problem, stops, warnings, details, reply)
 
 
 def chat(request: ChatRequest) -> ChatResponse:
@@ -249,15 +299,23 @@ def chat(request: ChatRequest) -> ChatResponse:
     details['pendingResolution'] = None
     if extraction.status == 'gathering':
         return ChatResponse(status='gathering', reply=extraction.reply, question=extraction.question, extracted=details)
+    has_existing = bool(_existing_stop_ids(request.trip))
+    raw_constraints = (_prepare_choice_candidates(extraction.constraints, request.trip)
+                       if has_existing and extraction.offerChoices else extraction.constraints)
     trip_with_details = request.trip.model_copy(update={'details': {**request.trip.details, **details}})
-    enriched, travel_warnings = travel.enrich_travel(extraction.constraints, trip_with_details)
+    enriched, travel_warnings = travel.enrich_travel(raw_constraints, trip_with_details)
+    wants_cards = (not has_existing) or extraction.offerChoices or (
+        bool(additional_activities(enriched, request.trip)) and _reply_mentions_cards(extraction.reply)
+    )
+    stage = 'initial' if not has_existing else ('suggest' if wants_cards else 'final')
     try:
         problem = resolution.prepare(enriched, request.trip, request.groupPreferences)
         stops, warnings = timed_solve('chat', request.trip, problem)
     except PlanningError as exc:
-        return conflict_response(exc, details, raw=enriched, request=request,
-                                 stage='final' if request.trip.stops else 'initial')
-    if not request.trip.stops:
+        return conflict_response(exc, details, raw=enriched, request=request, stage=stage)
+    if not has_existing:
+        return offer_suggestions(problem, request, details, extraction.reply)
+    if wants_cards and additional_activities(problem, request.trip):
         return offer_suggestions(problem, request, details, extraction.reply)
     warnings = list(dict.fromkeys([*warnings, *travel_warnings]))
     return finish_plan(problem, stops, warnings, details, extraction.reply)
@@ -268,9 +326,15 @@ def offer_suggestions(problem: PlanningConstraints, request: ChatRequest, detail
     if not extras:
         raise llm.LLMError('The planner did not suggest any new places beyond your must-dos. Please request another proposal.')
     offered = {a.id for a in extras}
+    existing_ids = _existing_stop_ids(request.trip)
     data = problem.model_dump(mode='json')
     data['activities'] = [a for a in data['activities']
-                          if a['id'] in offered or a['required'] or a['anchorIndices'] or a['fixedStart']]
+                          if a['id'] in offered or a['id'] in existing_ids or a['required'] or a['anchorIndices'] or a['fixedStart']]
+    for a in data['activities']:
+        if a['id'] in offered:
+            a['required'] = False
+        elif a['id'] in existing_ids:
+            a['required'] = True
     kept = {a['id'] for a in data['activities']}
     data['before'] = [e for e in data['before'] if e['beforeId'] in kept and e['afterId'] in kept]
     data['travelLegs'] = [l for l in data.get('travelLegs', []) if l['fromId'] in kept and l['toId'] in kept]
@@ -284,7 +348,7 @@ def offer_suggestions(problem: PlanningConstraints, request: ChatRequest, detail
                                    durationMinutes=a.durationMinutes, costCents=a.costCents) for a in extras]
     return ChatResponse(status='gathering', reply=reply, extracted=details,
                         suggestions=suggestions, proposalId=proposal.id,
-                        canSkipSuggestions=any(a.id not in offered for a in problem.activities))
+                        canSkipSuggestions=bool(existing_ids) or any(a.id not in offered for a in problem.activities))
 
 
 def resolve_pick(request: ChatRequest, pending: dict, decision: dict) -> ChatResponse:
@@ -292,7 +356,7 @@ def resolve_pick(request: ChatRequest, pending: dict, decision: dict) -> ChatRes
     details = {'groupDecisions': decisions, 'pendingResolution': None}
     trip = request.trip.model_copy(update={'details': {**request.trip.details, **details}})
     request = request.model_copy(update={'trip': trip})
-    is_initial = pending.get('stage') == 'initial' and not trip.stops
+    stage = pending.get('stage', 'final')
     try:
         raw = PlanningConstraints.model_validate(pending['raw'])
         raw, travel_warnings = travel.enrich_travel(raw, trip)
@@ -301,8 +365,8 @@ def resolve_pick(request: ChatRequest, pending: dict, decision: dict) -> ChatRes
     except ValidationError as exc:
         raise PlanningError(['That choice is no longer available. Send your request again.']) from exc
     except PlanningError as exc:
-        return conflict_response(exc, details, raw=raw, request=request, stage=pending.get('stage', 'final'))
-    if is_initial:
+        return conflict_response(exc, details, raw=raw, request=request, stage=stage)
+    if stage in ('initial', 'suggest') and additional_activities(problem, trip):
         return offer_suggestions(problem, request, details,
                                  'Got it, I updated the plan with your choice. Pick any extra places you would like to add.')
     warnings = list(dict.fromkeys([*warnings, *travel_warnings]))

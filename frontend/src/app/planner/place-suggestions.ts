@@ -10,7 +10,10 @@ import { PlaceSuggestion } from '../core/models';
   template: `
     <section aria-label="Suggested places">
       <div class="heading">More places to explore</div>
-      <p class="intro">Choose places to include alongside your must-dos. Hours and prices may be out of date, so check with each venue. Durations are estimates.</p>
+      <p class="intro">
+        {{ editing() ? 'Choose places to add to your itinerary.' : 'Choose places to include alongside your must-dos.' }}
+        Hours and prices may be out of date, so check with each venue. Durations are estimates.
+      </p>
       <div class="places">
         @for (place of suggestions(); track place.id) {
           <div class="place" [class.selected]="selected().includes(place.id)">
@@ -27,7 +30,7 @@ import { PlaceSuggestion } from '../core/models';
       @if (active()) {
         <div class="actions">
           <button mat-flat-button type="button" [disabled]="disabled() || !selected().length" (click)="accept()">
-            Build with selected places@if (selected().length) { ({{ selected().length }}) }
+            {{ editing() ? 'Add selected places' : 'Build with selected places' }}@if (selected().length) { ({{ selected().length }}) }
           </button>
           @if (canSkip()) { <button mat-button type="button" [disabled]="disabled()" (click)="skipped.emit()">Skip these places</button> }
           <button mat-button type="button" [disabled]="disabled()" (click)="refresh.emit()">Suggest other places</button>
@@ -47,6 +50,7 @@ export class PlaceSuggestions {
   readonly active = input(false);
   readonly disabled = input(false);
   readonly canSkip = input(false);
+  readonly editing = input(false);
   readonly accepted = output<string[]>();
   readonly skipped = output<void>();
   readonly refresh = output<void>();

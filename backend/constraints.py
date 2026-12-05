@@ -114,6 +114,7 @@ class Extraction(ConstraintModel):
     reply: str = Field(min_length=1, max_length=4000)
     question: Question | None = None
     destination: str | None = None
+    offerChoices: bool = False
     constraints: PlanningConstraints | None = None
 
     @model_validator(mode='after')
