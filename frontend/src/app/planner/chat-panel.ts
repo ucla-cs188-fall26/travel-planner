@@ -39,7 +39,7 @@ import { ChangeBanner } from './change-banner';
               <markdown class="md" [data]="m.text" (ready)="scrollToLatest()" />
               @if (m.suggestions?.length) {
                 <app-place-suggestions [suggestions]="m.suggestions!" [active]="activeProposal(m)" [disabled]="store.loading()"
-                                       [canSkip]="m.canSkipSuggestions ?? false"
+                                       [canSkip]="m.canSkipSuggestions ?? false" [editing]="trip.stops.length > 0"
                                        (accepted)="decideSuggestions(m, $event)" (skipped)="decideSuggestions(m, [])"
                                        (refresh)="suggestItinerary()" />
               }
@@ -181,23 +181,34 @@ export class ChatPanel {
 
   activeProposal(message: ChatMessage): boolean {
     const trip = this.store.activeTrip();
-    return !!message.proposalId && !trip?.stops.length && trip?.details['pendingProposal']?.id === message.proposalId;
+    return !!message.proposalId && trip?.details['pendingProposal']?.id === message.proposalId;
   }
 
   decideSuggestions(message: ChatMessage, acceptedIds: string[]) {
-    if (!this.activeProposal(message) || this.store.loading() || (!acceptedIds.length && !message.canSkipSuggestions)) return;
+    const trip = this.store.activeTrip();
+    if (!trip || !this.activeProposal(message) || this.store.loading() || (!acceptedIds.length && !message.canSkipSuggestions)) return;
     const chosen = message.suggestions?.filter(p => acceptedIds.includes(p.id)) ?? [];
     const decision: SuggestionDecision = { proposalId: message.proposalId!,
       action: acceptedIds.length ? 'accept' : 'skip', acceptedIds: chosen.map(p => p.id) };
-    return this.send(chosen.length
-      ? `Include ${chosen.map(p => p.title).join(', ')} alongside my must-dos and build the itinerary.`
-      : 'Build the itinerary without these suggested extra places.', {}, decision);
+    const editing = trip.stops.length > 0;
+    const text = editing
+      ? (chosen.length
+          ? `Add ${chosen.map(p => p.title).join(', ')} to my itinerary.`
+          : 'Skip these suggested places and keep my current itinerary.')
+      : (chosen.length
+          ? `Include ${chosen.map(p => p.title).join(', ')} alongside my must-dos and build the itinerary.`
+          : 'Build the itinerary without these suggested extra places.');
+    return this.send(text, {}, decision);
   }
 
   suggestItinerary() {
     const trip = this.store.activeTrip();
-    if (!trip || trip.stops.length || this.store.loading()) return;
+    if (!trip || this.store.loading()) return;
     const preferences = this.draft.trim();
+    if (trip.stops.length) {
+      return this.send('Please suggest different optional places to choose from as selectable cards instead of the previous suggestions.'
+        + (preferences ? ` Additional preferences: ${preferences}` : ''));
+    }
     return this.send('Please suggest additional places beyond my must-dos using the trip dates and group preferences already provided. '
       + 'Use reasonable defaults for missing optional preferences and explain your assumptions. '
       + 'Let me choose which suggested places to include before creating the schedule.'
