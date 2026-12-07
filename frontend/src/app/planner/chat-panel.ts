@@ -9,19 +9,24 @@ import { TripRepo } from '../core/trip-repo';
 import { MapsLoader } from '../core/maps-loader';
 import { AuthService } from '../core/auth';
 import { ComparisonCard } from './comparison-card';
-import { ChatMessage, Question, Stop, SuggestionDecision, Trip } from '../core/models';
+import { ChatMessage, Hotel, HotelDecision, HotelRequest, Question, Stop, SuggestionDecision, Trip } from '../core/models';
 import { GroupPrefsPanel } from './group-prefs-panel';
 import { PlaceSuggestions } from './place-suggestions';
 import { ChangeBanner } from './change-banner';
+import { HotelForm } from './hotel-form';
+import { HotelCards } from './hotel-cards';
 
 // Center pane: trip title, group summary, and chat conversation
 @Component({
   selector: 'app-chat-panel',
   imports: [FormsModule, MarkdownComponent, MatChipsModule, MatProgressSpinnerModule, ComparisonCard,
-            GroupPrefsPanel, PlaceSuggestions, ChangeBanner],
+            GroupPrefsPanel, PlaceSuggestions, ChangeBanner, HotelForm, HotelCards],
   template: `
     @if (store.activeTrip(); as trip) {
-      <header class="head"><h1>{{ trip.name }}</h1></header>
+      <header class="head">
+        <h1>{{ trip.name }}</h1>
+        @if (hotelOf(trip); as hotel) { <div class="stay">Staying at {{ hotel.name }}</div> }
+      </header>
       <app-group-prefs-panel />
 
       <div class="log" #log> <!-- Message history -->
@@ -42,6 +47,11 @@ import { ChangeBanner } from './change-banner';
                                        [canSkip]="m.canSkipSuggestions ?? false" [editing]="trip.stops.length > 0"
                                        (accepted)="decideSuggestions(m, $event)" (skipped)="decideSuggestions(m, [])"
                                        (refresh)="suggestItinerary()" />
+              }
+              @if (m.hotels?.length) {
+                <app-hotel-cards [hotels]="m.hotels!" [active]="activeHotelProposal(m)" [disabled]="store.loading()"
+                                 [hasAnchors]="trip.anchors.length > 0"
+                                 (picked)="pickHotel(m, $event)" (refresh)="hotelFormOpen.set(true)" />
               }
               @if (m.comparison) {
                 <app-comparison-card [comparison]="m.comparison" [disabled]="store.loading()"
@@ -73,7 +83,12 @@ import { ChangeBanner } from './change-banner';
         </div>
       }
 
-      @if (trip.stops.length === 0 && !trip.details['pendingProposal']) {
+      @if (hotelFormOpen() && needsHotel(trip)) {
+        <app-hotel-form [disabled]="store.loading()" [defaults]="hotelDefaults(trip)" (search)="findHotels($event)"
+                        (bookedHotel)="useBookedHotel($event)" (skipped)="skipHotel()" />
+      }
+
+      @if (trip.stops.length === 0 && !trip.details['pendingProposal'] && !trip.details['pendingHotelProposal'] && !hotelFormOpen()) {
         <div class="first-plan">
           <div>
             <div class="first-plan-title">Your itinerary starts here</div>
@@ -115,6 +130,7 @@ import { ChangeBanner } from './change-banner';
     .question{margin:0 24px 8px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
     .q-prompt{font-weight:600;margin-bottom:6px}
     .q-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    .stay{font-size:13px;color:var(--muted);margin-top:2px}
     .first-plan{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:0 24px 8px;padding:14px 16px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
     .first-plan-title{font-weight:600}.first-plan-hint{font-size:13px;color:var(--muted);margin-top:2px}
     .composer{margin:0 24px 16px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:10px 12px 8px}
@@ -134,8 +150,11 @@ export class ChatPanel {
 
   draft = '';
   error = signal<string | null>(null);
+  hotelFormOpen = signal(false);
   private lastText = '';
   private lastDecision?: SuggestionDecision;
+  private lastHotel?: { request?: HotelRequest; decision?: HotelDecision };
+  private heldMessage: string | null = null;
 
   // Initials for the user's chat avatar
   userInitials = computed(() => {
@@ -170,7 +189,94 @@ export class ChatPanel {
     if (text) this.send(text, { [q.field]: value });
   }
 
-  retry() { this.send(this.lastText, {}, this.lastDecision); }
+  retry() { this.send(this.lastText, {}, this.lastDecision, this.lastHotel); }
+
+  hotelOf(trip: Trip): Hotel | null { return (trip.details['hotel'] as Hotel | undefined) ?? null; }
+
+  needsHotel(trip: Trip): boolean { return !trip.stops.length && !trip.details['hotel'] && !trip.details['hotelSkipped']; }
+
+  hotelDefaults(trip: Trip): Partial<HotelRequest> {
+    const merged = this.store.groupPrefs()?.merged;
+    const saved = (trip.details['hotelPreferences'] ?? {}) as Partial<HotelRequest>;
+    return { budgetPerNight: merged?.hotelBudgetPerNight ?? null, maxTravelMinutes: merged?.maxTravelMinutes ?? null, ...saved };
+  }
+
+  activeHotelProposal(message: ChatMessage): boolean {
+    const trip = this.store.activeTrip();
+    return !!message.hotelProposalId && !!trip && this.needsHotel(trip)
+      && trip.details['pendingHotelProposal']?.id === message.hotelProposalId;
+  }
+
+  findHotels(request: HotelRequest) {
+    const parts = [request.budgetPerNight != null ? `up to USD ${request.budgetPerNight} a night` : '',
+      request.maxTravelMinutes != null ? `within ${request.maxTravelMinutes} min of our must-dos` : '',
+      request.style !== 'any' ? request.style : '', request.area ? `near ${request.area}` : '', request.notes]
+      .filter(Boolean);
+    this.hotelFormOpen.set(false);
+    return this.send(`Find places to stay${parts.length ? `: ${parts.join(', ')}` : ''}.`, {}, undefined, { request });
+  }
+
+  pickHotel(message: ChatMessage, hotelId: string) {
+    if (!this.activeHotelProposal(message) || this.store.loading()) return;
+    const hotel = message.hotels?.find(h => h.id === hotelId);
+    if (!hotel) return;
+    const next = this.heldMessage ?? this.firstSuggestionMessage('');
+    return this.send(`I'll stay at ${hotel.name}. ${next}`, {}, undefined,
+                     { decision: { proposalId: message.hotelProposalId!, hotelId } });
+  }
+
+  async useBookedHotel(booked: { name: string; address: string }) {
+    const trip = this.store.activeTrip();
+    if (!trip || !this.needsHotel(trip) || this.store.loading()) return;
+    const hotel: Hotel = { id: 'booked', name: booked.name, booked: true,
+                           place: booked.address ? { name: booked.name, address: booked.address } : { name: booked.name } };
+    this.hotelFormOpen.set(false);
+    await this.saveDetails(trip.id, { hotel, hotelSkipped: null, pendingHotelProposal: null });
+    this.locateHotel(trip.id, hotel, String(trip.details['destination'] ?? ''));
+    return this.continueAfterHotel();
+  }
+
+  async skipHotel() {
+    const trip = this.store.activeTrip();
+    if (!trip || !this.needsHotel(trip) || this.store.loading()) return;
+    this.hotelFormOpen.set(false);
+    await this.saveDetails(trip.id, { hotelSkipped: true, pendingHotelProposal: null });
+    return this.continueAfterHotel();
+  }
+
+  private continueAfterHotel() {
+    const text = this.heldMessage ?? this.firstSuggestionMessage('');
+    this.heldMessage = null;
+    return this.send(text);
+  }
+
+  private async saveDetails(tripId: string, patch: Record<string, unknown>) {
+    const latest = this.store.trips().find(t => t.id === tripId);
+    if (!latest) return;
+    const details = { ...latest.details, ...patch };
+    this.store.upsertTrip({ ...latest, details });
+    await this.repo.updateTrip(tripId, { details });
+  }
+
+  private locateHotel(tripId: string, hotel: Hotel, destination: string) {
+    const query = hotel.place.address ? `${hotel.name}, ${hotel.place.address}` : hotel.name;
+    void Promise.resolve().then(() => this.maps.resolvePlace(query, destination)).then(async place => {
+      const latest = this.store.trips().find(t => t.id === tripId);
+      const current = latest?.details['hotel'] as Hotel | undefined;
+      if (!place || !latest || !current || current.id !== hotel.id || current.name !== hotel.name) return;
+      const details = { ...latest.details, hotel: { ...current,
+        place: { ...place, name: current.name, address: place.address ?? current.place.address } } };
+      this.store.upsertTrip({ ...latest, details });
+      await this.repo.updateTrip(tripId, { details });
+    }).catch(console.error);
+  }
+
+  private firstSuggestionMessage(preferences: string): string {
+    return 'Please suggest additional places beyond my must-dos using the trip dates and group preferences already provided. '
+      + 'Use reasonable defaults for missing optional preferences and explain your assumptions. '
+      + 'Let me choose which suggested places to include before creating the schedule.'
+      + (preferences ? ` Additional preferences: ${preferences}` : '');
+  }
 
   // Enter sends the response
   onEnter(e: Event) {
@@ -209,19 +315,24 @@ export class ChatPanel {
       return this.send('Please suggest different optional places to choose from as selectable cards instead of the previous suggestions.'
         + (preferences ? ` Additional preferences: ${preferences}` : ''));
     }
-    return this.send('Please suggest additional places beyond my must-dos using the trip dates and group preferences already provided. '
-      + 'Use reasonable defaults for missing optional preferences and explain your assumptions. '
-      + 'Let me choose which suggested places to include before creating the schedule.'
-      + (preferences ? ` Additional preferences: ${preferences}` : ''));
+    return this.send(this.firstSuggestionMessage(preferences));
   }
 
   // Main traversal: save user message, call backend, store answers/itinerary, and save LLM message.
   // First itinerary is applied directly. Edit requests are shown as a proposal to confirm.
-  async send(text: string, directAnswer: Record<string, unknown> = {}, suggestionDecision?: SuggestionDecision) {
+  async send(text: string, directAnswer: Record<string, unknown> = {}, suggestionDecision?: SuggestionDecision,
+             hotel?: { request?: HotelRequest; decision?: HotelDecision }) {
     const trip = this.store.activeTrip();
     if (!trip || !text.trim() || this.store.loading()) return;
+    if (!suggestionDecision && !hotel && this.needsHotel(trip)) {
+      this.heldMessage = text;
+      this.draft = '';
+      this.hotelFormOpen.set(true);
+      return;
+    }
     this.lastText = text;
     this.lastDecision = suggestionDecision;
+    this.lastHotel = hotel;
     this.draft = '';
     this.error.set(null);
     this.store.pendingQuestion.set(null);
@@ -239,6 +350,8 @@ export class ChatPanel {
         groupPreferences: this.store.groupPrefs(),
         recentMessages: this.store.messages().slice(-10),
         suggestionDecision,
+        hotelRequest: hotel?.request,
+        hotelDecision: hotel?.decision,
       });
 
       // Answers and extracted facts are written to the trip
@@ -256,6 +369,11 @@ export class ChatPanel {
       }
       // Responses always belong to the trip that sent them, even if the user switched trips.
       const current = this.store.trips().find(t => t.id === trip.id);
+      const knownHotel = current?.details['hotel'] as Hotel | undefined;
+      const sentHotel = patch.details?.['hotel'] as Hotel | undefined;
+      if (knownHotel?.place.lat != null && sentHotel?.id === knownHotel.id && sentHotel.place.lat == null) {
+        patch = { ...patch, details: { ...patch.details, hotel: knownHotel } };
+      }
       if (current) this.store.upsertTrip({ ...current, ...patch });
       await this.repo.updateTrip(trip.id, patch);
 
@@ -264,6 +382,7 @@ export class ChatPanel {
         question: res.question ?? null, comparison: res.comparison ?? null, createdAt: Date.now(),
         suggestions: res.suggestions ?? [], proposalId: res.proposalId ?? null,
         canSkipSuggestions: res.canSkipSuggestions ?? false,
+        hotels: res.hotels ?? [], hotelProposalId: res.hotelProposalId ?? null,
       };
       if (this.store.activeTripId() === trip.id) this.store.addMessage(botMsg);
       this.repo.saveMessage(trip.id, botMsg).catch(console.error);
@@ -271,6 +390,11 @@ export class ChatPanel {
 
       if (proposal) this.propose(trip.id, text, proposal, res.warnings);
       if (patch.stops) this.enrichFirstItinerary(trip.id, patch.stops, String(details['destination'] ?? ''));
+      const chosen = res.extracted['hotel'] as Hotel | undefined;
+      if (chosen) {
+        this.heldMessage = null;
+        if (chosen.place.lat == null) this.locateHotel(trip.id, chosen, String(details['destination'] ?? ''));
+      }
     } catch (e: any) {
       this.error.set(e?.message ?? 'Something went wrong.');
     } finally {

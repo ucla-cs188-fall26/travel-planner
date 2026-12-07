@@ -1,4 +1,3 @@
-"""Unit tests for pairwise real travel times, +10 min buffer, and >20 min walk -> public transit stops."""
 from datetime import datetime
 
 from fastapi.testclient import TestClient

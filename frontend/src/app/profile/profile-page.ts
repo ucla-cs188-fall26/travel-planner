@@ -24,6 +24,12 @@ const DIETARY = ['vegetarian', 'vegan', 'halal', 'kosher', 'gluten-free', 'nut a
       <h2>Your Travel Preferences</h2>
       <mat-form-field><mat-label>Budget per day (USD)</mat-label>
         <input matInput type="number" formControlName="budgetPerDay" /></mat-form-field>
+      <div class="row">
+        <mat-form-field><mat-label>Hotel budget per night (USD)</mat-label>
+          <input matInput type="number" min="0" formControlName="hotelBudgetPerNight" /></mat-form-field>
+        <mat-form-field><mat-label>Max travel from hotel (min)</mat-label>
+          <input matInput type="number" min="5" max="240" formControlName="maxTravelMinutes" /></mat-form-field>
+      </div>
       <div class="row times"> 
         <div class="tfield"><span class="tlabel">Wake up</span><app-time-field formControlName="activeStart" /></div>
         <div class="tfield"><span class="tlabel">Bedtime</span><app-time-field formControlName="activeEnd" /></div>
@@ -74,6 +80,8 @@ export class ProfilePage implements OnInit {
   // Form fields with defaults for a new user
   form = this.fb.group({
     budgetPerDay: [null as number | null],
+    hotelBudgetPerNight: [null as number | null],
+    maxTravelMinutes: [null as number | null],
     activeStart: ['08:00'],
     activeEnd: ['22:00'],
     interests: [[] as string[]],
@@ -89,6 +97,8 @@ export class ProfilePage implements OnInit {
     const p = (await getDoc(doc(this.db, 'users', uid))).data()?.['preferences'] ?? {};
     this.form.patchValue({
       budgetPerDay: p.budgetPerDay ?? null,
+      hotelBudgetPerNight: p.hotelBudgetPerNight ?? null,
+      maxTravelMinutes: p.maxTravelMinutes ?? null,
       activeStart: p.activeHours?.start ?? '08:00',
       activeEnd: p.activeHours?.end ?? '22:00',
       interests: p.interests ?? [],
@@ -105,6 +115,8 @@ export class ProfilePage implements OnInit {
     const v = this.form.getRawValue();
     const preferences = PreferencesSchema.parse({
       budgetPerDay: v.budgetPerDay ?? undefined,
+      hotelBudgetPerNight: v.hotelBudgetPerNight ?? undefined,
+      maxTravelMinutes: v.maxTravelMinutes != null ? Math.round(v.maxTravelMinutes) : undefined,
       activeHours: { start: v.activeStart, end: v.activeEnd },
       interests: v.interests,
       dietary: v.dietary,

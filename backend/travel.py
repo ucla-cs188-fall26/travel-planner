@@ -1,4 +1,3 @@
-"""Real-world place lookup, pairwise travel times, and public-transit stop generation."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import math
@@ -10,7 +9,7 @@ import time
 from dotenv import load_dotenv
 import httpx
 
-from .constraints import PlanningConstraints, TravelLeg
+from .constraints import HOTEL_ID, PlanningConstraints, TravelLeg
 from .schemas import Place, Stop, TransitInfo, Trip
 
 load_dotenv(Path(__file__).with_name('.env'))
@@ -79,7 +78,6 @@ def _buffered(duration_minutes: int, buffer_minutes: int) -> int:
 
 
 def transit_departure_time(lng: float | None = None) -> str:
-    """Pick a near-future weekday daytime (11:00 approximate destination solar time) in RFC 3339 UTC."""
     offset_hours = round((lng or 0.0) / 15.0)
     local_tz = timezone(timedelta(hours=offset_hours))
     now_local = datetime.now(local_tz)
@@ -183,7 +181,6 @@ def _post_matrix(client: httpx.Client, key: str, origins: list[Place], destinati
 
 def compute_route_matrix(origins: list[Place], destinations: list[Place], mode: str,
                          departure_time: str | None = None) -> dict[tuple[int, int], tuple[int, int]]:
-    """Return {(origin_idx, dest_idx): (duration_seconds, distance_meters)} via Routes computeRouteMatrix."""
     key = _api_key()
     if not key or not origins or not destinations:
         return {}
@@ -219,7 +216,6 @@ def compute_route_matrix(origins: list[Place], destinations: list[Place], mode: 
 
 
 def fetch_transit_summary(origin: Place, destination: Place) -> str | None:
-    """Fetch a concise human-readable transit line summary (e.g. 'Subway Line 1 → Bus 72') for one hop."""
     key = _api_key()
     if not key or not _has_coords(origin) or not _has_coords(destination):
         return None
@@ -306,8 +302,79 @@ def _copy_known_places(data: dict, trip: Trip) -> None:
             activity['place'] = known.model_dump(exclude_none=True)
 
 
+def hotel_place(trip: Trip) -> Place | None:
+    hotel = trip.details.get('hotel')
+    if not isinstance(hotel, dict) or not isinstance(hotel.get('place'), dict):
+        return None
+    try:
+        return Place.model_validate(hotel['place'])
+    except ValueError:
+        return None
+
+
+def travel_minutes(origins: list[Place], destinations: list[Place], mode: str,
+                   threshold_min: int = WALK_TRANSIT_THRESHOLD_MINUTES) -> dict[tuple[int, int], tuple[int, str, int]]:
+    base = compute_route_matrix(origins, destinations, mode)
+    result = {key: (_minutes_from_seconds(secs), mode, meters) for key, (secs, meters) in base.items()}
+    long_walks = [key for key, (mins, _, _) in result.items() if mode == 'WALK' and mins > threshold_min]
+    if long_walks:
+        wanted = set(long_walks)
+        o_idx = sorted({o for o, _ in long_walks})
+        d_idx = sorted({d for _, d in long_walks})
+        dep = transit_departure_time(origins[o_idx[0]].lng)
+        transit = compute_route_matrix([origins[o] for o in o_idx], [destinations[d] for d in d_idx], 'TRANSIT',
+                                       departure_time=dep)
+        for (oi, di), (secs, meters) in transit.items():
+            key = (o_idx[oi], d_idx[di])
+            mins = _minutes_from_seconds(secs)
+            if key in wanted and mins <= result[key][0]:
+                result[key] = (mins, 'TRANSIT', meters or result[key][2])
+    return result
+
+
+def _with_hotel(problem: PlanningConstraints, trip: Trip) -> tuple[PlanningConstraints, list[str]]:
+    place = hotel_place(trip)
+    if place is None:
+        if problem.startsFromHotel or problem.hotelLegs:
+            return problem.model_copy(update={'startsFromHotel': False, 'hotelLegs': []}), []
+        return problem, []
+    data = problem.model_dump(mode='json')
+    data['startsFromHotel'] = True
+    if not _has_coords(place) and configured():
+        destination = str(trip.details.get('destination') or '').strip()
+        place = resolve_place(place.name, destination, place.address) or place
+    if not _has_coords(place) or not configured():
+        return PlanningConstraints.model_validate(data), [
+            f'Could not locate your hotel on Google Maps; using {problem.travelMinutes} min to get to and from it.']
+    mode = _base_mode(trip)
+    located = [(a['id'], Place.model_validate(a['place'])) for a in data['activities']]
+    located = [(aid, p) for aid, p in located if _has_coords(p)]
+    have = {(leg.fromId, leg.toId) for leg in problem.hotelLegs if leg.mode == mode or leg.mode == 'TRANSIT'}
+    if located and all((HOTEL_ID, aid) in have and (aid, HOTEL_ID) in have for aid, _ in located):
+        return PlanningConstraints.model_validate(data), []
+    places = [p for _, p in located]
+    outbound = travel_minutes([place], places, mode, problem.walkTransitThresholdMinutes)
+    inbound = travel_minutes(places, [place], mode, problem.walkTransitThresholdMinutes)
+    legs = []
+    for idx, (aid, _) in enumerate(located):
+        for (frm, to), entry in (((HOTEL_ID, aid), outbound.get((0, idx))), ((aid, HOTEL_ID), inbound.get((idx, 0)))):
+            if entry is None:
+                continue
+            mins, leg_mode, meters = entry
+            legs.append(TravelLeg(fromId=frm, toId=to, mode=leg_mode, durationMinutes=mins,
+                                  bufferedMinutes=_buffered(mins, problem.travelBufferMinutes),
+                                  distanceMeters=meters).model_dump(exclude_none=True))
+    data['hotelLegs'] = legs
+    return PlanningConstraints.model_validate(data), []
+
+
 def enrich_travel(problem: PlanningConstraints, trip: Trip) -> tuple[PlanningConstraints, list[str]]:
-    """Resolve real coordinates and pairwise travel times (+ transit suggestions for long walks)."""
+    problem, warnings = _enrich_pairs(problem, trip)
+    problem, hotel_warnings = _with_hotel(problem, trip)
+    return problem, [*warnings, *hotel_warnings]
+
+
+def _enrich_pairs(problem: PlanningConstraints, trip: Trip) -> tuple[PlanningConstraints, list[str]]:
     mode = _base_mode(trip)
     if _matrix_covers(problem, mode):
         return problem, []
@@ -436,7 +503,6 @@ def enrich_travel(problem: PlanningConstraints, trip: Trip) -> tuple[PlanningCon
 
 
 def build_transit_stops(stops: list[Stop], problem: PlanningConstraints) -> tuple[list[Stop], list[str]]:
-    """Insert category='transit' calendar blocks for consecutive stops connected by a TRANSIT leg (pure, no network)."""
     if not problem.travelLegs:
         return stops, []
 
@@ -514,7 +580,6 @@ def build_transit_stops(stops: list[Stop], problem: PlanningConstraints) -> tupl
 
 
 def attach_transit_summaries(stops: list[Stop]) -> list[Stop]:
-    """Populate live transit line names on auto-generated transit stops right before returning a final itinerary."""
     if not configured():
         return stops
     by_id = {s.id: s for s in stops if not is_auto_transit(s)}

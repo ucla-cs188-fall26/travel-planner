@@ -56,8 +56,16 @@ export function mergeGroupPreferences(members: Member[], overrides: Partial<Pref
     conflicts.push({ field: 'activityLevel', message: `Different activity levels: ${members.map(m => `${m.name} (${m.preferences.activityLevel ?? '—'})`).join(', ')}.` });
   }
 
+  const lowest = (values: (number | undefined)[]) => {
+    const present = values.filter((v): v is number => v != null);
+    return present.length ? Math.min(...present) : undefined;
+  };
+  const hotelBudgetPerNight = lowest(prefs.map(p => p.hotelBudgetPerNight));
+  const maxTravelMinutes = lowest(prefs.map(p => p.maxTravelMinutes));
+
   // Per-trip overrides win over the computed values
-  const merged: Preferences = { budgetPerDay, activeHours, dietary, interests, pace, activityLevel, ...overrides };
+  const merged: Preferences = { budgetPerDay, activeHours, dietary, interests, pace, activityLevel,
+                                hotelBudgetPerNight, maxTravelMinutes, ...overrides };
   return {
     members: members.map(m => ({ uid: m.uid, name: m.name, preferences: { interests: [], dietary: [], ...m.preferences } })),
     merged,

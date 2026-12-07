@@ -5,8 +5,8 @@ import uuid
 
 from pydantic import ValidationError
 
-from . import llm, resolution, travel
-from .constraints import Extraction, InitialExtraction, PlanningConstraints, SuggestionProposal
+from . import hotels, llm, resolution, travel
+from .constraints import Extraction, HotelProposal, InitialExtraction, PlanningConstraints, SuggestionProposal
 from .schemas import ChangeRequest, ChangeResponse, ChatRequest, ChatResponse, PlaceSuggestion, Question, Trip
 from .solver import PlanningError, local_start, solve, trip_dates
 
@@ -58,12 +58,16 @@ Rules:
   or reschedule them. If the user asks to add or suggest places for a specific date, restrict the new
   candidates' windows to that requested date and do not alter stops on other dates.
   Keep other existing activity IDs when referring to the same activity.
-- Active hours default 09:00–18:00 and fallback travelMinutes defaults 30 if live route lookup is unavailable; list these assumptions.
+- Active hours default 09:00–18:00; list this assumption. If liveTravelTimes is false, fallback travelMinutes
+  defaults 30; list that assumption. If liveTravelTimes is true, real travel times are added after you answer,
+  so never say route lookup is unavailable or that travel times are rough defaults.
   Never include auto-generated transit stops (category="transit") as activities.
   Honor group activeHours, budgetPerDay and pace. Relaxed/balanced/packed caps are 3/5/7 visits per day.
   Budget and availability are hard. Dietary/accessibility constraints require suitable candidates;
   disclose that suitability is estimated and must be confirmed, or ask a question if uncertain.
 - Do not encode overnight hotel stays as daytime activities. Overnight events are not supported yet.
+- If trip.details.hotel is set, the group leaves from and returns to that hotel every day. Never add the hotel as
+  an activity, and prefer places within reasonable reach of it.
 - minActivitiesPerDay defaults to 1; only use 0 for explicit rest/travel-only days, and explain assumptions.
 - Never relax required constraints or suppress conflicting requirements to make the problem satisfiable.
 - Selectable place-choice cards (offerChoices):
@@ -93,7 +97,6 @@ MIN_FOOD_DURATION_MINUTES = 90
 
 
 def _relax_extracted_durations(extraction: Extraction, trip: Trip) -> Extraction:
-    """Keep newly extracted non-locked, non-fixed visits unhurried when their opening windows allow it."""
     if extraction.status != 'ready' or extraction.constraints is None:
         return extraction
     locked_ids = {s.id for s in trip.stops if s.locked}
@@ -131,6 +134,7 @@ def extract(request: ChatRequest) -> Extraction:
         'message': request.message,
         'trip': trip_data,
         'groupPreferences': group,
+        'liveTravelTimes': travel.configured(),
         'recentMessages': [m.model_dump(exclude={'id', 'createdAt'}) for m in request.recentMessages[-10:]],
     }
     schema = Extraction if request.trip.stops else InitialExtraction
@@ -155,7 +159,7 @@ def timed_solve(label: str, *args, **kwargs):
 
 def proposal_context(trip: Trip, group) -> str:
     ignored = {'pendingProposal', 'plannerConstraints', 'plannerWarnings', 'acceptedSuggestionIds',
-               'pendingResolution'}
+               'pendingResolution', 'pendingHotelProposal', 'hotelPreferences'}
     stops = [[s.id, s.start, s.end, s.locked] for s in trip.stops if not travel.is_auto_transit(s)]
     context = {'tripId': trip.id, 'startDate': trip.startDate, 'endDate': trip.endDate,
                'anchors': trip.anchors, 'overrides': trip.overrides, 'stops': stops,
@@ -192,7 +196,6 @@ def _reply_mentions_cards(reply: str) -> bool:
 
 
 def _prepare_choice_candidates(constraints: PlanningConstraints, trip: Trip) -> PlanningConstraints:
-    """When offering choices on an existing itinerary, ensure new non-anchor candidates are optional before feasibility check."""
     existing_ids = _existing_stop_ids(trip)
     if not existing_ids:
         return constraints
@@ -286,8 +289,51 @@ def decide_suggestions(request: ChatRequest) -> ChatResponse:
     return finish_plan(problem, stops, warnings, details, reply)
 
 
+def suggest_hotels(request: ChatRequest) -> ChatResponse:
+    trip = request.trip
+    if _existing_stop_ids(trip):
+        raise PlanningError(['Choose where to stay before the first itinerary is built.'])
+    travellers = len(request.groupPreferences.members) if request.groupPreferences else max(len(trip.memberIds), 1)
+    extraction = hotels.ask(trip, request.hotelRequest, travellers)
+    cards = hotels.rank(extraction.hotels, trip, request.hotelRequest)
+    proposal = HotelProposal(id=str(uuid.uuid4()), context=proposal_context(trip, request.groupPreferences), hotels=cards)
+    reply = extraction.reply
+    if any(c.overBudget or c.overTravel for c in cards):
+        reply += ' Some options are over your budget or travel limit, because too few places met both.'
+    return ChatResponse(status='gathering', reply=reply, hotels=cards, hotelProposalId=proposal.id,
+                        extracted={'pendingHotelProposal': proposal.model_dump(mode='json', exclude_none=True),
+                                   'hotelPreferences': request.hotelRequest.model_dump()})
+
+
+def decide_hotel(request: ChatRequest) -> ChatResponse:
+    decision = request.hotelDecision
+    try:
+        proposal = HotelProposal.model_validate(request.trip.details.get('pendingHotelProposal'))
+    except ValidationError as exc:
+        raise PlanningError(['These hotel options are no longer available. Ask for new hotel options.']) from exc
+    if _existing_stop_ids(request.trip) or decision.proposalId != proposal.id:
+        raise PlanningError(['This hotel choice is no longer current. Use the latest hotel options.'])
+    if proposal.context != proposal_context(request.trip, request.groupPreferences):
+        raise PlanningError(['Trip details or group preferences changed. Ask for new hotel options.'])
+    chosen = next((h for h in proposal.hotels if h.id == decision.hotelId), None)
+    if chosen is None:
+        raise PlanningError(['Pick one of the hotels shown.'])
+    details = {'hotel': {'id': chosen.id, 'name': chosen.name, 'area': chosen.area,
+                         'place': chosen.place.model_dump(exclude_none=True),
+                         'nightlyCostCents': chosen.nightlyCostCents},
+               'pendingHotelProposal': None, 'hotelSkipped': None}
+    trip = request.trip.model_copy(update={'details': {**request.trip.details, **details}})
+    response = chat(request.model_copy(update={'trip': trip, 'hotelDecision': None}))
+    response.extracted = {**details, **response.extracted}
+    return response
+
+
 def chat(request: ChatRequest) -> ChatResponse:
     trip_dates(request.trip)
+    if request.hotelRequest:
+        return suggest_hotels(request)
+    if request.hotelDecision:
+        return decide_hotel(request)
     if request.suggestionDecision:
         return decide_suggestions(request)
     pick = resolution.picked_decision(request)

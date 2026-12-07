@@ -9,7 +9,7 @@ import { differenceInCalendarDays, format, isValid, parseISO } from 'date-fns';
 import { TripStore } from '../core/trip-store';
 import { TripRepo } from '../core/trip-repo';
 import { ChangeLoop } from '../core/change-loop';
-import { RoutesService } from '../core/routes';
+import { HOTEL_ID, RoutesService } from '../core/routes';
 import { Stop, isAutoTransit } from '../core/models';
 import { TimeField } from '../shared/time-field';
 import { timeOf } from '../core/time';
@@ -48,7 +48,7 @@ function clockMinutes(value: string): number {
             } @else if (transitIn(); as trStop) {
               · {{ trStop.transit?.durationMinutes }} min public transit from previous stop
             } @else if (legIn(); as leg) {
-              · {{ travelMinutes(leg.seconds) }} min from previous stop
+              · {{ travelMinutes(leg.seconds) }} min from {{ leg.fromId === hotelId ? 'your hotel' : 'previous stop' }}
             }
           </div>
           @if (s.transit?.summary) {
@@ -145,6 +145,7 @@ export class StopDetailsDialog {
 
   // hop arriving at this stop, and travel warnings that involve it
   readonly transitIn = computed(() => { const s = this.stop(); return s && !isAutoTransit(s) ? this.routesSvc.transitInto(s.id) : null; });
+  readonly hotelId = HOTEL_ID;
   readonly legIn = computed(() => { const s = this.stop(); return s && !isAutoTransit(s) ? this.routesSvc.legInto(s.id) : null; });
   readonly travelWarnings = computed(() => {
     const s = this.stop();

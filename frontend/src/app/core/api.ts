@@ -4,7 +4,7 @@ import { catchError, firstValueFrom, map, Observable, throwError, timeout, Timeo
 import { environment } from '../../environments/environment';
 import {
   ChatMessage, ChatResponse, ChatResponseSchema, EditDiff, GroupPreferences,
-  ChangeResponse, ChangeResponseSchema, Trip, TripSchema, SuggestionDecision,
+  ChangeResponse, ChangeResponseSchema, Trip, TripSchema, SuggestionDecision, HotelRequest, HotelDecision,
 } from './models';
 
 // timeout to break when the process is too slow
@@ -26,6 +26,8 @@ export class Api {
     groupPreferences: GroupPreferences | null;
     recentMessages: ChatMessage[];
     suggestionDecision?: SuggestionDecision;
+    hotelRequest?: HotelRequest;
+    hotelDecision?: HotelDecision;
   }): Promise<ChatResponse> {
     return firstValueFrom(
       this.http.post(`${this.base}/chat`, body).pipe(

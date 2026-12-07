@@ -15,6 +15,8 @@ class Preferences(BaseModel):
     dietary: list[str] = Field(default_factory=list)
     activityLevel: Literal["low", "medium", "high"] | None = None
     pace: Literal["relaxed", "balanced", "packed"] | None = None
+    hotelBudgetPerNight: float | None = None
+    maxTravelMinutes: int | None = None
 
 
 class GroupMember(BaseModel):
@@ -126,6 +128,38 @@ class PlaceSuggestion(BaseModel):
     costCents: int = Field(ge=0)
 
 
+class HotelTravel(BaseModel):
+    anchor: str
+    minutes: int = Field(ge=0)
+    mode: Literal["WALK", "TRANSIT", "DRIVE", "BICYCLE"]
+
+
+class HotelSuggestion(BaseModel):
+    id: str
+    name: str
+    place: Place
+    area: str = ''
+    reason: str
+    nightlyCostCents: int = Field(ge=0)
+    travel: list[HotelTravel] = Field(default_factory=list)
+    longestTravelMinutes: int | None = None
+    overBudget: bool = False
+    overTravel: bool = False
+
+
+class HotelRequest(BaseModel):
+    budgetPerNight: float | None = Field(default=None, ge=0, le=100_000)
+    maxTravelMinutes: int | None = Field(default=None, ge=5, le=240)
+    area: str = Field(default='', max_length=200)
+    style: Literal['any', 'hotel', 'boutique', 'hostel', 'apartment', 'resort'] = 'any'
+    notes: str = Field(default='', max_length=500)
+
+
+class HotelDecision(BaseModel):
+    proposalId: str = Field(min_length=1, max_length=64)
+    hotelId: str = Field(min_length=1, max_length=64)
+
+
 class SuggestionDecision(BaseModel):
     proposalId: str = Field(min_length=1, max_length=64)
     action: Literal['accept', 'skip']
@@ -133,16 +167,16 @@ class SuggestionDecision(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    """What the frontend sends to POST /api/chat."""
     message: str = Field(min_length=1, max_length=10000)
     trip: Trip
     groupPreferences: GroupPreferences | None = None
     recentMessages: list[ChatMessage] = Field(default_factory=list, max_length=20)
     suggestionDecision: SuggestionDecision | None = None
+    hotelRequest: HotelRequest | None = None
+    hotelDecision: HotelDecision | None = None
 
 
 class ChatResponse(BaseModel):
-    """What POST /api/chat sends back."""
     status: Literal["gathering", "ready"]
     reply: str
     question: Question | None = None
@@ -153,6 +187,8 @@ class ChatResponse(BaseModel):
     suggestions: list[PlaceSuggestion] = Field(default_factory=list)
     proposalId: str | None = None
     canSkipSuggestions: bool = False
+    hotels: list[HotelSuggestion] = Field(default_factory=list)
+    hotelProposalId: str | None = None
 
 
 # ---------- Calendar edits ----------

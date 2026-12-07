@@ -1,4 +1,3 @@
-"""Schedule validated activity data with Z3 integer/Boolean constraints."""
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
@@ -6,7 +5,7 @@ import z3
 from pydantic import ValidationError
 
 from . import travel
-from .constraints import Hours, PlanningConstraints
+from .constraints import HOTEL_ID, Hours, PlanningConstraints
 from .schemas import GroupPreferences, Stop, Trip
 
 ESTIMATE_NOTICE = ('Opening hours and costs (USD per person) may come from web search and can be wrong or out of date. '
@@ -14,8 +13,10 @@ ESTIMATE_NOTICE = ('Opening hours and costs (USD per person) may come from web s
                    'Check with each venue before you go. The budget covers scheduled activities only, excluding flights and accommodation.')
 
 
+SCHEDULING_TYPES = {'valid', 'required', 'window', 'hours', 'overlap', 'daily_count', 'hotel', 'anchor', 'order'}
+
+
 class PlanningError(ValueError):
-    """conflicts: error explanation. details: matching machine-readable tags"""
     def __init__(self, conflicts: list[str], *, timeout: bool = False, details: list[dict] | None = None):
         super().__init__('; '.join(conflicts))
         self.conflicts = conflicts
@@ -53,7 +54,6 @@ def local_start(value: str) -> datetime:
 
 def prepare_constraints(raw: PlanningConstraints, trip: Trip,
                         group: GroupPreferences | None = None) -> PlanningConstraints:
-    """Apply authoritative group preferences and preserve locked calendar events."""
     dates = trip_dates(trip)
     data = raw.model_dump(mode='json')
     prefs = group.merged.model_dump(exclude_none=True) if group else {}
@@ -131,10 +131,15 @@ def _snap_in_range(target: int, lo: int, hi: int, preferred_step: int) -> int:
     return target
 
 
+def _hotel_minutes(problem: PlanningConstraints) -> tuple[dict[str, int], dict[str, int]]:
+    out = {leg.toId: leg.bufferedMinutes for leg in problem.hotelLegs if leg.fromId == HOTEL_ID}
+    back = {leg.fromId: leg.bufferedMinutes for leg in problem.hotelLegs if leg.toId == HOTEL_ID}
+    return out, back
+
+
 def _spread_schedules(dates: list[date], problem: PlanningConstraints, pinned: dict[str, tuple[str, str]],
                       day_val: dict[int, int], start_val: dict[int, int], travel_gap,
                       old: dict[str, Stop] | None = None) -> dict[int, int]:
-    """Spread movable activities comfortably across each day's active hours while keeping every constraint satisfied."""
     activities = problem.activities
     ids = {a.id: i for i, a in enumerate(activities)}
     open_at, close_at = minutes(problem.activeHours.start), minutes(problem.activeHours.end)
@@ -181,6 +186,15 @@ def _spread_schedules(dates: list[date], problem: PlanningConstraints, pinned: d
             hi_i = max(z, min(w_hi - a.durationMinutes, close_at - a.durationMinutes))
             orig_lo.append(lo_i)
             orig_hi.append(hi_i)
+
+        if problem.startsFromHotel:
+            hotel_out, hotel_back = _hotel_minutes(problem)
+            first, last = activities[order[0]], activities[order[-1]]
+            z_first, z_last = updated[order[0]], updated[order[-1]]
+            earliest = open_at + hotel_out.get(first.id, problem.travelMinutes)
+            latest = close_at - hotel_back.get(last.id, problem.travelMinutes) - last.durationMinutes
+            orig_lo[0] = min(z_first, max(orig_lo[0], earliest))
+            orig_hi[-1] = max(z_last, min(orig_hi[-1], latest))
 
         req_gap = [
             max(travel_gap(activities[order[p]].id, activities[order[p + 1]].id),
@@ -355,6 +369,23 @@ def solve(trip: Trip, problem: PlanningConstraints, *, pinned: dict[str, tuple[s
                     f'{dt}: daily activity budget USD {problem.dailyBudgetCents / 100:.2f}/person.',
                     type='budget', date=str(dt))
             budget_breaks.append((dt, over))
+    if problem.startsFromHotel:
+        hotel_out, hotel_back = _hotel_minutes(problem)
+        open_at, close_at = minutes(problem.activeHours.start), minutes(problem.activeHours.end)
+        for i, a in enumerate(activities):
+            if must_do(a) or a.id in pinned:
+                continue
+            out = hotel_out.get(a.id, problem.travelMinutes)
+            back = hotel_back.get(a.id, problem.travelMinutes)
+            others = [j for j in range(len(activities)) if j != i]
+            earlier = [z3.And(selected[j], day[j] == day[i], start[j] < start[i]) for j in others]
+            later = [z3.And(selected[j], day[j] == day[i], start[j] > start[i]) for j in others]
+            require(z3.Implies(selected[i], z3.Or(start[i] >= open_at + out, *earlier)),
+                    f'Travel from the hotel to "{a.title}" (~{out} min) after {problem.activeHours.start}.',
+                    type='hotel', activity=a.id)
+            require(z3.Implies(selected[i], z3.Or(start[i] + a.durationMinutes + back <= close_at, *later)),
+                    f'Travel from "{a.title}" back to the hotel (~{back} min) before {problem.activeHours.end}.',
+                    type='hotel', activity=a.id)
     for anchor_index, name in enumerate(trip.anchors):
         require(z3.Or(*[selected[i] for i, a in enumerate(activities) if anchor_index in a.anchorIndices]),
                 f'Must-do visit: {name}.', type='anchor', index=anchor_index)
@@ -373,6 +404,16 @@ def solve(trip: Trip, problem: PlanningConstraints, *, pinned: dict[str, tuple[s
     status = checker.check()
     if status == z3.unsat:
         indices = [int(str(label).removeprefix('constraint_')) for label in checker.unsat_core()]
+        core_types = {hard[i][2].get('type') for i in indices}
+        if problem.minActivitiesPerDay > 0 and 'daily_count' in core_types and core_types <= SCHEDULING_TYPES:
+            relaxed = problem.model_copy(update={'minActivitiesPerDay': 0})
+            stops, warnings = solve(trip, relaxed, pinned=pinned, preserve_all=preserve_all, timeout_ms=timeout_ms)
+            planned = {s.start[:10] for s in stops}
+            empty = [str(dt) for dt in dates if str(dt) not in planned]
+            if empty:
+                warnings.append(f'Nothing is planned on {", ".join(empty)} yet. Ask the planner to add something '
+                                'for those days.')
+            return stops, list(dict.fromkeys(warnings))
         raise PlanningError([hard[i][1] for i in indices][:12], details=[hard[i][2] for i in indices][:12])
     if status != z3.sat:
         raise PlanningError(['The solver reached its time limit. Try fewer candidates or a shorter trip.'], timeout=True)

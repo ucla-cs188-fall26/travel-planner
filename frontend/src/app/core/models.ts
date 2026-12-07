@@ -48,6 +48,8 @@ export const PreferencesSchema = z.object({
   dietary: z.array(z.string()).default([]),
   activityLevel: z.enum(['low', 'medium', 'high']).optional(),
   pace: z.enum(['relaxed', 'balanced', 'packed']).optional(),
+  hotelBudgetPerNight: z.number().optional(),
+  maxTravelMinutes: z.number().int().optional(),
 });
 
 //entire trip layout
@@ -101,6 +103,17 @@ export const PlaceSuggestionSchema = z.object({
   durationMinutes: z.number().int().min(15).max(720), costCents: z.number().int().nonnegative(),
 });
 
+export const HotelTravelSchema = z.object({
+  anchor: z.string(), minutes: z.number().int().nonnegative(), mode: z.enum(['WALK', 'TRANSIT', 'DRIVE', 'BICYCLE']),
+});
+
+export const HotelSuggestionSchema = z.object({
+  id: z.string(), name: z.string(), place: PlaceSchema, area: z.string().default(''), reason: z.string(),
+  nightlyCostCents: z.number().int().nonnegative(), travel: z.array(HotelTravelSchema).default([]),
+  longestTravelMinutes: z.number().int().nullish(), overBudget: z.boolean().default(false),
+  overTravel: z.boolean().default(false),
+});
+
 export const ChatResponseSchema = z.object({
   status: z.enum(['gathering', 'ready']),
   reply: z.string(),
@@ -112,6 +125,8 @@ export const ChatResponseSchema = z.object({
   suggestions: z.array(PlaceSuggestionSchema).optional(),
   proposalId: z.string().nullish(),
   canSkipSuggestions: z.boolean().optional(),
+  hotels: z.array(HotelSuggestionSchema).optional(),
+  hotelProposalId: z.string().nullish(),
 });
 
 //changes to calendar in the view
@@ -142,6 +157,16 @@ export type EditDiff = z.infer<typeof EditDiffSchema>;
 export type ChangeResponse = z.infer<typeof ChangeResponseSchema>;
 export type PlaceSuggestion = z.infer<typeof PlaceSuggestionSchema>;
 export interface SuggestionDecision { proposalId: string; action: 'accept' | 'skip'; acceptedIds: string[]; }
+export type HotelSuggestion = z.infer<typeof HotelSuggestionSchema>;
+export interface HotelRequest {
+  budgetPerNight: number | null;
+  maxTravelMinutes: number | null;
+  area: string;
+  style: 'any' | 'hotel' | 'boutique' | 'hostel' | 'apartment' | 'resort';
+  notes: string;
+}
+export interface HotelDecision { proposalId: string; hotelId: string; }
+export interface Hotel { id: string; name: string; place: Place; area?: string; nightlyCostCents?: number; booked?: boolean; }
 
 //a singular chat bubble in the application
 export interface ChatMessage {
@@ -153,6 +178,8 @@ export interface ChatMessage {
   suggestions?: PlaceSuggestion[];
   proposalId?: string | null;
   canSkipSuggestions?: boolean;
+  hotels?: HotelSuggestion[];
+  hotelProposalId?: string | null;
   createdAt: number;
 }
 

@@ -1,12 +1,12 @@
-"""Bounded, data-only contract between the LLM and Z3. Times are destination-local."""
 from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from .schemas import Place, Question
+from .schemas import HotelSuggestion, Place, Question
 
 CLOCK = r'^(?:[01]\d|2[0-3]):[0-5]\d$'
+HOTEL_ID = 'hotel'
 
 
 class ConstraintModel(BaseModel):
@@ -91,6 +91,8 @@ class PlanningConstraints(ConstraintModel):
     activities: list[Activity] = Field(min_length=1, max_length=40)
     before: list[Before] = Field(default_factory=list, max_length=80)
     assumptions: list[str] = Field(default_factory=list, max_length=20)
+    startsFromHotel: bool = False
+    hotelLegs: list[TravelLeg] = Field(default_factory=list, max_length=200)
 
     @model_validator(mode='after')
     def references(self):
@@ -106,6 +108,9 @@ class PlanningConstraints(ConstraintModel):
         for leg in self.travelLegs:
             if leg.fromId not in id_set or leg.toId not in id_set or leg.fromId == leg.toId:
                 raise ValueError('Travel leg references must name two different existing activities.')
+        self.hotelLegs = [leg for leg in self.hotelLegs
+                          if (leg.fromId == HOTEL_ID) != (leg.toId == HOTEL_ID)
+                          and (leg.toId if leg.fromId == HOTEL_ID else leg.fromId) in id_set]
         return self
 
 
@@ -134,6 +139,25 @@ class InitialExtraction(Extraction):
         ):
             raise ValueError('Include optional real places beyond the must-do anchors for the user to choose from.')
         return self
+
+
+class HotelOption(ConstraintModel):
+    name: str = Field(min_length=1, max_length=200)
+    address: str = Field(default='', max_length=300)
+    area: str = Field(default='', max_length=120)
+    nightlyCostCents: int = Field(default=0, ge=0, le=100_000_000)
+    notes: str = Field(default='', max_length=600)
+
+
+class HotelExtraction(ConstraintModel):
+    reply: str = Field(min_length=1, max_length=2000)
+    hotels: list[HotelOption] = Field(min_length=3, max_length=8)
+
+
+class HotelProposal(ConstraintModel):
+    id: str = Field(min_length=1, max_length=64)
+    context: str
+    hotels: list[HotelSuggestion] = Field(min_length=1, max_length=5)
 
 
 class SuggestionProposal(ConstraintModel):

@@ -1,7 +1,7 @@
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { environment } from '../../environments/environment';
 import { TripStore } from './trip-store';
-import { Stop } from './models';
+import { Hotel, Stop } from './models';
 
 export type TravelMode = 'WALK' | 'DRIVE' | 'BICYCLE'; // Modes that allow stops in between
 
@@ -12,6 +12,8 @@ export interface TravelWarning { day: number; fromId: string; toId: string; mess
 const ROUTES_URL = 'https://routes.googleapis.com/directions/v2:computeRoutes';
 const FIELD_MASK = 'routes.polyline.encodedPolyline,routes.duration,routes.distanceMeters,routes.legs.duration,routes.legs.distanceMeters'; // Only billed for these fields
 const secs = (d?: string) => (d ? parseInt(d, 10) : 0);
+export const HOTEL_ID = 'hotel';
+type Point = { id: string; lat: number; lng: number };
 
 // Google's encoded polyline
 export function decodePolyline(encoded: string): google.maps.LatLngLiteral[] {
@@ -41,6 +43,11 @@ export class RoutesService {
 
   // Travel mode is saved per trip (default walking)
   readonly mode = computed<TravelMode>(() => (this.store.activeTrip()?.details['travelMode'] as TravelMode) ?? 'WALK');
+
+  readonly hotel = computed<Hotel | null>(() => {
+    const hotel = this.store.activeTrip()?.details['hotel'] as Hotel | undefined;
+    return hotel?.place?.lat != null && hotel.place.lng != null ? hotel : null;
+  }, { equal: (a, b) => a?.id === b?.id && a?.place.lat === b?.place.lat && a?.place.lng === b?.place.lng });
 
   // Flags hops where the gap between two stops is shorter than the travel time
   readonly warnings = computed<TravelWarning[]>(() => {
@@ -76,7 +83,8 @@ export class RoutesService {
     effect(() => {
       const stops = this.store.stops();
       const mode = this.mode();
-      untracked(() => this.refresh(stops, mode));
+      const hotel = this.hotel();
+      untracked(() => this.refresh(stops, mode, hotel));
     });
   }
 
@@ -101,7 +109,7 @@ export class RoutesService {
     ) ?? null;
   }
 
-  private async refresh(stops: Stop[], mode: TravelMode) {
+  private async refresh(stops: Stop[], mode: TravelMode, hotel: Hotel | null) {
     const run = ++this.run;
     const byDay = new Map<number, Stop[]>();
     for (const s of stops) {
@@ -116,7 +124,7 @@ export class RoutesService {
 
     this.loading.set(true);
     const entries = await Promise.all(
-      [...byDay.entries()].map(async ([day, list]) => [day, await this.dayRoute(day, list, mode)] as const));
+      [...byDay.entries()].map(async ([day, list]) => [day, await this.dayRoute(day, list, mode, hotel)] as const));
     if (run !== this.run) return;
 
     this.routes.set(new Map(entries.filter((e): e is readonly [number, DayRoute] => !!e[1])));
@@ -124,17 +132,20 @@ export class RoutesService {
   }
 
   // One Routes API call per day
-  private async dayRoute(day: number, stops: Stop[], mode: TravelMode): Promise<DayRoute | null> {
-    const pts = [...stops].sort((a, b) => a.start.localeCompare(b.start));
+  private async dayRoute(day: number, stops: Stop[], mode: TravelMode, hotel: Hotel | null): Promise<DayRoute | null> {
+    const visits: Point[] = [...stops].sort((a, b) => a.start.localeCompare(b.start))
+      .map(s => ({ id: s.id, lat: s.place.lat!, lng: s.place.lng! }));
+    const base: Point | null = hotel ? { id: HOTEL_ID, lat: hotel.place.lat!, lng: hotel.place.lng! } : null;
+    const pts = base ? [base, ...visits, base] : visits;
     if (pts.length < 2 || pts.length > 27) return null;                     // API allows at most 25 stops in between
 
-    const key = mode + '|' + pts.map(s => `${s.id}@${s.place.lat},${s.place.lng}`).join(';');
+    const key = mode + '|' + pts.map(s => `${s.id}@${s.lat},${s.lng}`).join(';');
     if (this.cache.has(key)) {
       const hit = this.cache.get(key);
       return hit ? { ...hit, day } : null;
     }
 
-    const ll = (s: Stop) => ({ location: { latLng: { latitude: s.place.lat!, longitude: s.place.lng! } } });
+    const ll = (s: Point) => ({ location: { latLng: { latitude: s.lat, longitude: s.lng } } });
     try {
       const res = await fetch(ROUTES_URL, {
         method: 'POST',

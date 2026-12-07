@@ -8,6 +8,7 @@ import { TripStore } from '../core/trip-store';
 import { ChatResponse, Stop, Trip } from '../core/models';
 import { CalendarPanel } from './calendar-panel';
 import { ChangeLoop } from '../core/change-loop';
+import { AuthService } from '../core/auth';
 
 describe('Planner schedule integration', () => {
   // jsdom does not implement scrolling; the real chat scrolls when its DOM is rendered.
@@ -17,7 +18,7 @@ describe('Planner schedule integration', () => {
     end: '2026-11-20T11:00:00', place: { name: 'Museum' }, category: 'sight', locked: true };
   const trip: Trip = { id: 'trip', name: 'Paris', ownerId: 'user', memberIds: ['user'],
     startDate: '2026-11-20', endDate: '2026-11-20', status: 'gathering',
-    details: { destination: 'Paris' }, anchors: [], overrides: {}, stops: [] };
+    details: { destination: 'Paris', hotelSkipped: true }, anchors: [], overrides: {}, stops: [] };
   let store: TripStore;
   let api: { chat: ReturnType<typeof vi.fn> };
   let repo: { updateTrip: ReturnType<typeof vi.fn>; saveMessage: ReturnType<typeof vi.fn> };
@@ -27,8 +28,9 @@ describe('Planner schedule integration', () => {
     repo = { updateTrip: vi.fn().mockResolvedValue(undefined), saveMessage: vi.fn().mockResolvedValue(undefined) };
     TestBed.configureTestingModule({ imports: [ChatPanel], providers: [provideMarkdown(),
       { provide: Api, useValue: api }, { provide: TripRepo, useValue: repo },
-      { provide: MapsLoader, useValue: { resolveStops: () => new Promise(() => {}) } },
+      { provide: MapsLoader, useValue: { resolveStops: () => new Promise(() => {}), resolvePlace: () => new Promise(() => {}) } },
       { provide: ChangeLoop, useValue: { push: vi.fn() } },
+      { provide: AuthService, useValue: { user: () => null } },
     ] });
     store = TestBed.inject(TripStore);
     store.upsertTrip(structuredClone(trip));
@@ -243,6 +245,45 @@ describe('Planner schedule integration', () => {
     expect(store.activeTrip()?.details['pendingProposal']).toBeNull();
     expect(checkbox.disabled).toBe(true);
     expect(repo.saveMessage).toHaveBeenCalledWith('trip', expect.objectContaining({ suggestions: [suggestion], proposalId: 'proposal' }));
+  });
+
+  it('asks where the group is staying first, prefills the limits and sends the single chosen hotel', async () => {
+    store.patchActiveTrip({ details: { destination: 'Paris' }, anchors: ['Louvre'] });
+    store.groupPrefs.set({ members: [], conflicts: [], merged: { interests: [], dietary: [], hotelBudgetPerNight: 220, maxTravelMinutes: 30 } });
+    const hotel = { id: 'hotel-1', name: 'Hotel Lumen', place: { name: 'Hotel Lumen', lat: 48.86, lng: 2.33 }, area: 'Louvre',
+      reason: 'Walkable to the museum.', nightlyCostCents: 21000, travel: [{ anchor: 'Louvre', minutes: 8, mode: 'WALK' as const }],
+      longestTravelMinutes: 8, overBudget: false, overTravel: false };
+    api.chat.mockResolvedValueOnce({ status: 'gathering', reply: 'Pick a hotel.', warnings: [], hotels: [hotel],
+      hotelProposalId: 'hp', extracted: { pendingHotelProposal: { id: 'hp' } } });
+    api.chat.mockResolvedValueOnce({ status: 'gathering', reply: 'Choose places.', warnings: [],
+      extracted: { hotel: { id: 'hotel-1', name: 'Hotel Lumen', place: hotel.place }, pendingHotelProposal: null } });
+    const fixture = TestBed.createComponent(ChatPanel);
+    const component = fixture.componentInstance;
+    await component.suggestItinerary();
+    expect(api.chat).not.toHaveBeenCalled();
+    expect(component.hotelFormOpen()).toBe(true);
+    expect(component.hotelDefaults(store.activeTrip()!)).toMatchObject({ budgetPerNight: 220, maxTravelMinutes: 30 });
+    await component.findHotels({ budgetPerNight: 220, maxTravelMinutes: 30, area: '', style: 'any', notes: '' });
+    expect(api.chat.mock.calls[0][0].hotelRequest).toMatchObject({ budgetPerNight: 220, maxTravelMinutes: 30 });
+    const offer = store.messages().at(-1)!;
+    expect(component.activeHotelProposal(offer)).toBe(true);
+    expect(offer.hotels?.[0].travel[0]).toEqual({ anchor: 'Louvre', minutes: 8, mode: 'WALK' });
+    await component.pickHotel(offer, 'hotel-1');
+    expect(api.chat.mock.calls[1][0].hotelDecision).toEqual({ proposalId: 'hp', hotelId: 'hotel-1' });
+    expect(api.chat.mock.calls[1][0].message).toContain('before creating the schedule');
+    expect(store.activeTrip()?.details['hotel']?.name).toBe('Hotel Lumen');
+    expect(component.activeHotelProposal(offer)).toBe(false);
+  });
+
+  it('lets the group skip the hotel and continues with place suggestions', async () => {
+    store.patchActiveTrip({ details: { destination: 'Paris' } });
+    api.chat.mockResolvedValue({ status: 'gathering', reply: 'Choose places.', extracted: {}, warnings: [] });
+    const component = TestBed.createComponent(ChatPanel).componentInstance;
+    await component.suggestItinerary();
+    await component.skipHotel();
+    expect(store.activeTrip()?.details['hotelSkipped']).toBe(true);
+    expect(api.chat).toHaveBeenCalledTimes(1);
+    expect(api.chat.mock.calls[0][0].message).toContain('before creating the schedule');
   });
 
   it('does not accept a superseded place proposal', async () => {
