@@ -47,6 +47,9 @@ const MODE_WORD: Record<TravelMode, string> = { WALK: 'walking', DRIVE: 'driving
           <map-advanced-marker [position]="m.pos" [title]="m.stop.title" [content]="m.el"
                                (mapClick)="store.selectedStopId.set(m.stop.id)" />
         }
+        @if (hotelMarker(); as h) {
+          <map-advanced-marker [position]="h.pos" [title]="h.title" [content]="h.el" [zIndex]="1000" />
+        }
       </google-map>
     } @else {
       <div class="loading">Loading map…</div>
@@ -93,6 +96,11 @@ export class MapPanel {
     });
   });
 
+  hotelMarker = computed(() => {
+    const hotel = this.routesSvc.hotel();
+    return hotel ? { pos: { lat: hotel.place.lat!, lng: hotel.place.lng! }, title: hotel.name, el: this.pin('H', NAVY, false) } : null;
+  });
+
   // One line per visible day: street route if computed, else a dashed straight line
   lines = computed(() => {
     const real = this.routesSvc.routes();
@@ -102,9 +110,11 @@ export class MapPanel {
     return [...byDay.entries()].map(([day, stops]) => {
       const color = single ? ACCENT : DAY_COLORS[(day - 1) % DAY_COLORS.length];
       const route = real.get(day);
+      const hotel = this.routesSvc.hotel();
+      const base = hotel ? [{ lat: hotel.place.lat!, lng: hotel.place.lng! }] : [];
       const path = route
         ? route.path
-        : [...stops].sort((a, b) => a.start.localeCompare(b.start)).map(s => ({ lat: s.place.lat!, lng: s.place.lng! }));
+        : [...base, ...[...stops].sort((a, b) => a.start.localeCompare(b.start)).map(s => ({ lat: s.place.lat!, lng: s.place.lng! })), ...base];
       const options: google.maps.PolylineOptions = route
         ? { strokeColor: color, strokeOpacity: 0.9, strokeWeight: 4 }
         : { strokeColor: color, strokeOpacity: 0,
@@ -157,10 +167,12 @@ export class MapPanel {
     // Fit the map to the visible stops
     effect(() => {
       const pts = this.located();
+      const hotel = this.routesSvc.hotel();
       const map = this.gmap()?.googleMap;
-      if (!map || pts.length === 0) return;
+      if (!map || (pts.length === 0 && !hotel)) return;
       const bounds = new google.maps.LatLngBounds();
       pts.forEach(s => bounds.extend({ lat: s.place.lat!, lng: s.place.lng! }));
+      if (hotel) bounds.extend({ lat: hotel.place.lat!, lng: hotel.place.lng! });
       map.fitBounds(bounds, 40);
     });
 
@@ -182,7 +194,7 @@ export class MapPanel {
   }
 
   // Small rounded-square pin with its number
-  private pin(n: number, color: string, selected: boolean): HTMLElement {
+  private pin(n: number | string, color: string, selected: boolean): HTMLElement {
     const el = document.createElement('div');
     const size = selected ? 24 : 18;
     el.textContent = String(n);

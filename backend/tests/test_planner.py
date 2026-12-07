@@ -1,4 +1,3 @@
-"""Synthetic test inputs: these are not captures of a teammate's LLM output."""
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 

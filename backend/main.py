@@ -1,4 +1,3 @@
-"""Run from the repository root: python -m uvicorn backend.main:app --port 8000."""
 import json
 import time
 from pathlib import Path

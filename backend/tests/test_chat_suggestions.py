@@ -1,4 +1,3 @@
-"""Tests for selectable suggestion cards on existing itineraries and preserving unaffected days."""
 from fastapi.testclient import TestClient
 import pytest
 
