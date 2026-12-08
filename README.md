@@ -10,12 +10,25 @@ Browser → Angular :4200 → /api proxy → FastAPI :8000
 Browser → Firebase Auth / Firestore and Google Maps / Places
 ```
 
-## Submission links
+## Submission Links
 
 - GitHub repository: [ucla-cs188-fall26/travel-planner](https://github.com/ucla-cs188-fall26/travel-planner)
 - Walkthrough video: [Watch on Google Drive](https://drive.google.com/file/d/1dclnz_-ZH5JGLAi8_6TwFyQFGalbSkaN/view?usp=drive_link)
 
-## Run locally
+## System Name and Logo
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="frontend/public/routed-logo-dark.svg">
+    <img src="frontend/public/routed-logo.svg" alt="routed" width="360">
+  </picture>
+</p>
+
+<p align="center"><strong>Plan a group trip everyone agrees on, and that actually works.</strong></p>
+
+**routed** is a group trip planner. Each traveller saves their preferences, and routed merges them, turns disagreements over pace, activity level and active hours into group votes, and lets anyone set the shared daily budget. You chat with the planner to build the itinerary: it suggests places, schedules them with a Z3 constraint solver using real travel times between stops, and keeps the group's must-do activities locked in place. Every change is shown as a preview you approve or undo, and the plan appears on a calendar, a map and a week-view schedule.
+
+Built for CS 188 by team CurryRice: Venkata Siddharth Tangirala, Kim Minjun and Riley Yuan.
+## Run Locally
 
 ### 1. Prerequisites and clone
 
