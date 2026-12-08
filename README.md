@@ -23,11 +23,8 @@ Browser → Firebase Auth / Firestore and Google Maps / Places
   </picture>
 </p>
 
-<p align="center"><strong>Plan a group trip everyone agrees on, and that actually works.</strong></p>
+**routed** is a group trip planner. Each traveler saves their preferences, and routed merges them, turns disagreements over pace, activity level and active hours into group votes, and lets anyone set the shared daily budget. You chat with the planner to build the itinerary: it suggests places, schedules them with a Z3 constraint solver using real travel times between stops, and keeps the group's must-do activities locked in place. Every change is shown as a preview you approve or undo, and the plan appears on a calendar, a map and a week-view schedule.
 
-**routed** is a group trip planner. Each traveller saves their preferences, and routed merges them, turns disagreements over pace, activity level and active hours into group votes, and lets anyone set the shared daily budget. You chat with the planner to build the itinerary: it suggests places, schedules them with a Z3 constraint solver using real travel times between stops, and keeps the group's must-do activities locked in place. Every change is shown as a preview you approve or undo, and the plan appears on a calendar, a map and a week-view schedule.
-
-Built for CS 188 by team CurryRice: Venkata Siddharth Tangirala, Kim Minjun and Riley Yuan.
 ## Run Locally
 
 ### 1. Prerequisites and clone
