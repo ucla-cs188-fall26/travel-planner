@@ -101,7 +101,12 @@ export const ComparisonSchema = z.object({
 export const PlaceSuggestionSchema = z.object({
   id: z.string(), title: z.string(), place: PlaceSchema, reason: z.string(),
   durationMinutes: z.number().int().min(15).max(720), costCents: z.number().int().nonnegative(),
+  sourceUrl: z.string().nullish(),
+  verification: z.enum(['verified', 'hours_unconfirmed', 'price_unconfirmed', 'unconfirmed']).nullish(),
 });
+
+export const ExplanationLevelSchema = z.enum(['none', 'reason', 'evidence']);
+export type ExplanationMode = z.infer<typeof ExplanationLevelSchema>;
 
 export const HotelTravelSchema = z.object({
   anchor: z.string(), minutes: z.number().int().nonnegative(), mode: z.enum(['WALK', 'TRANSIT', 'DRIVE', 'BICYCLE']),

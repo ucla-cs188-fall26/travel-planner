@@ -5,13 +5,16 @@ import { environment } from '../../environments/environment';
 import {
   ChatMessage, ChatResponse, ChatResponseSchema, EditDiff, GroupPreferences,
   ChangeResponse, ChangeResponseSchema, Trip, TripSchema, SuggestionDecision, HotelRequest, HotelDecision,
+  ExplanationLevelSchema,
 } from './models';
+import { ExplanationModeService } from './explanation-mode';
 
 // timeout to break when the process is too slow
 const LLM_TIMEOUT_MS = 120_000;
 @Injectable({ providedIn: 'root' })
 export class Api {
   private http = inject(HttpClient);
+  private explain = inject(ExplanationModeService);
   private base = (environment.apiBaseUrl || '/api').replace(/\/$/, '');
 
   //loads the proposed trip through GET/api/trip
@@ -30,7 +33,7 @@ export class Api {
     hotelDecision?: HotelDecision;
   }): Promise<ChatResponse> {
     return firstValueFrom(
-      this.http.post(`${this.base}/chat`, body).pipe(
+      this.http.post(`${this.base}/chat`, { ...body, explanationLevel: this.level() }).pipe(
         timeout(LLM_TIMEOUT_MS),
         map(r => this.parse<ChatResponse>(ChatResponseSchema, r, 'chat')),
         catchError(e => throwError(() => this.error(e))),
@@ -40,10 +43,14 @@ export class Api {
 
   //sends calendar edits and return LLM's proposed change through POST /api/itinerary/change
   change(body: { diff: EditDiff[]; trip: Trip; groupPreferences: GroupPreferences | null }): Observable<ChangeResponse> {
-    return this.http.post(`${this.base}/itinerary/change`, body)
+    return this.http.post(`${this.base}/itinerary/change`, { ...body, explanationLevel: this.level() })
       .pipe(timeout(LLM_TIMEOUT_MS),
             map(r => this.parse<ChangeResponse>(ChangeResponseSchema, r, 'change')),
             catchError(e => throwError(() => this.error(e))));
+  }
+
+  private level() {
+    return ExplanationLevelSchema.catch('reason').parse(this.explain.mode());
   }
 
   private error(error: any): Error {

@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .schemas import HotelSuggestion, Place, Question
 
@@ -49,6 +49,15 @@ class Activity(ConstraintModel):
     costCents: int = Field(default=0, ge=0, le=100_000_000)
     preferenceScore: int = Field(default=1, ge=1, le=100)
     notes: str = Field(default='', max_length=2000)
+    sourceUrl: str | None = Field(default=None, max_length=500)
+
+    @field_validator('sourceUrl', mode='before')
+    @classmethod
+    def web_url_only(cls, value):
+        if not isinstance(value, str):
+            return None
+        value = value.strip()
+        return value if value.startswith(('https://', 'http://')) and ' ' not in value and len(value) <= 500 else None
 
     @model_validator(mode='after')
     def local_fixed_start(self):

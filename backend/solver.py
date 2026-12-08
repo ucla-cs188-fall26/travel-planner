@@ -5,6 +5,7 @@ import z3
 from pydantic import ValidationError
 
 from . import travel
+from .explain import ASSUMPTION, ESTIMATE, MUST_KNOW, tag
 from .constraints import HOTEL_ID, Hours, PlanningConstraints
 from .schemas import GroupPreferences, Stop, Trip
 
@@ -411,8 +412,8 @@ def solve(trip: Trip, problem: PlanningConstraints, *, pinned: dict[str, tuple[s
             planned = {s.start[:10] for s in stops}
             empty = [str(dt) for dt in dates if str(dt) not in planned]
             if empty:
-                warnings.append(f'Nothing is planned on {", ".join(empty)} yet. Ask the planner to add something '
-                                'for those days.')
+                warnings.append(tag(f'Nothing is planned on {", ".join(empty)} yet. Ask the planner to add something '
+                                    'for those days.', MUST_KNOW))
             return stops, list(dict.fromkeys(warnings))
         raise PlanningError([hard[i][1] for i in indices][:12], details=[hard[i][2] for i in indices][:12])
     if status != z3.sat:
@@ -463,24 +464,26 @@ def solve(trip: Trip, problem: PlanningConstraints, *, pinned: dict[str, tuple[s
             day_spans.append(span)
         optimizer.minimize(z3.Sum(day_spans))
     optimizer.minimize(z3.Sum([z3.If(selected[i], day[i] * 1440 + start[i], 0) for i in range(len(activities))]))
-    warnings = [ESTIMATE_NOTICE, *problem.assumptions]
+    warnings = [tag(ESTIMATE_NOTICE, ESTIMATE), *[tag(a, ASSUMPTION) for a in problem.assumptions]]
     if optimizer.check() == z3.sat:
         model = optimizer.model()
     else:
-        warnings.append('Preference optimization timed out; the returned schedule still satisfies every hard constraint.')
+        warnings.append(tag('Preference optimization timed out; the returned schedule still satisfies every hard constraint.',
+                            MUST_KNOW))
 
     for i, outside in hour_breaks:
         if model.eval(outside, model_completion=True).as_long() > 0:
-            warnings.append(f'"{activities[i].title}" falls outside your usual hours '
-                            f'({problem.activeHours.start}–{problem.activeHours.end}) because it is a must-do.')
+            warnings.append(tag(f'"{activities[i].title}" falls outside your usual hours '
+                                f'({problem.activeHours.start}–{problem.activeHours.end}) because it is a must-do.', MUST_KNOW))
     for dt, over in budget_breaks:
         cents = model.eval(over, model_completion=True).as_long()
         if cents > 0:
-            warnings.append(f'{dt}: about USD {cents / 100:.2f} over the daily budget because of must-do visits.')
+            warnings.append(tag(f'{dt}: about USD {cents / 100:.2f} over the daily budget because of must-do visits.',
+                                MUST_KNOW))
     for dt, extra, count in pace_breaks:
         if model.eval(extra, model_completion=True).as_long() > 0:
-            warnings.append(f'{dt}: {model.eval(count, model_completion=True).as_long()} places, more than your '
-                            f'pace allows ({problem.maxActivitiesPerDay}), because of must-do visits.')
+            warnings.append(tag(f'{dt}: {model.eval(count, model_completion=True).as_long()} places, more than your '
+                                f'pace allows ({problem.maxActivitiesPerDay}), because of must-do visits.', MUST_KNOW))
 
     day_val: dict[int, int] = {}
     start_val: dict[int, int] = {}

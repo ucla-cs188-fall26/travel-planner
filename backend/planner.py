@@ -1,11 +1,12 @@
 import hashlib
 import json
+import re
 import time
 import uuid
 
 from pydantic import ValidationError
 
-from . import hotels, llm, resolution, travel
+from . import explain, hotels, llm, resolution, travel
 from .constraints import Extraction, HotelProposal, InitialExtraction, PlanningConstraints, SuggestionProposal
 from .schemas import ChangeRequest, ChangeResponse, ChatRequest, ChatResponse, PlaceSuggestion, Question, Trip
 from .solver import PlanningError, local_start, solve, trip_dates
@@ -35,7 +36,10 @@ Rules:
   (typically 120–180 min; major museums/theme parks 150–240 min), and sit-down meals 90–120 minutes, unless the user
   explicitly requests a shorter visit or the venue's opening window is shorter. Prefer fewer, unhurried stops per day
   over cramming short 1-hour visits.
-  Durations and the uniform travel buffer are always ESTIMATES. Do not put URLs, links or citations in the JSON.
+  Durations and the uniform travel buffer are always ESTIMATES. Do not put URLs, links or citations in notes, reply
+  or any other text field. The only exception is sourceUrl: set it to the exact URL of a page web search actually
+  returned in this request that supports that activity's hours or price, preferring the venue's own website.
+  Otherwise leave sourceUrl null. Never guess, shorten or construct a URL.
   Never fabricate citations, place IDs or coordinates. place needs only a real-world name/address.
 - All costCents and dailyBudgetCents are USD cents PER PERSON. Convert estimates to USD.
   This budget covers the scheduled activities/food, NOT flights, accommodation or unmodeled transport costs.
@@ -138,8 +142,8 @@ def extract(request: ChatRequest) -> Extraction:
         'recentMessages': [m.model_dump(exclude={'id', 'createdAt'}) for m in request.recentMessages[-10:]],
     }
     schema = Extraction if request.trip.stops else InitialExtraction
-    extracted = llm.ask_json(EXTRACTION_INSTRUCTIONS + '\nREQUEST DATA:\n' + json.dumps(context, ensure_ascii=False),
-                             schema, web=True)
+    extracted = llm.ask_json(EXTRACTION_INSTRUCTIONS + '\n' + explain.prompt_rule(request.explanationLevel)
+                             + '\nREQUEST DATA:\n' + json.dumps(context, ensure_ascii=False), schema, web=True)
     return _relax_extracted_durations(extracted, request.trip)
 
 
@@ -208,31 +212,49 @@ def _prepare_choice_candidates(constraints: PlanningConstraints, trip: Trip) -> 
     return PlanningConstraints.model_validate(data) if changed else constraints
 
 
+def _level(request) -> explain.Level:
+    return getattr(request, 'explanationLevel', None) or explain.DEFAULT_LEVEL
+
+
+def _question(question: Question | None, level: explain.Level) -> Question | None:
+    if question is None or level == 'evidence':
+        return question
+    return question.model_copy(update={'prompt': explain.shorten_text(question.prompt, level)})
+
+
 def conflict_response(exc: PlanningError, details: dict, *, raw: PlanningConstraints | None = None,
                       request: ChatRequest | None = None, stage: str = 'final') -> ChatResponse:
+    level = _level(request)
     if raw is not None and request is not None:
         built = resolution.build_comparison(exc, raw, request.trip, request.groupPreferences, stage)
         if built:
             reply, comparison, pending = built
+            reply = explain.shorten_text(reply, level, keep_bullets=True)
+            if level != 'evidence':
+                comparison = comparison.model_copy(update={'prompt': explain.shorten_text(comparison.prompt, level)})
             return ChatResponse(status='gathering', reply=reply, comparison=comparison,
                                 extracted={**details, 'pendingResolution': pending})
     reason = '\n'.join('- ' + c for c in exc.conflicts)
     if exc.timeout:
         return ChatResponse(
             status='gathering', reply='The planner could not finish checking the schedule in time.\n' + reason,
-            question=Question(id='planning-timeout', field='planningClarification', type='text',
-                              prompt='Would you like to retry with fewer candidate activities?'), extracted=details,
+            question=_question(Question(id='planning-timeout', field='planningClarification', type='text',
+                                        prompt='Would you like to retry with fewer candidate activities?'), level),
+            extracted=details,
         )
     return ChatResponse(
         status='gathering', reply='I could not create a schedule satisfying all required constraints:\n' + reason,
-        question=Question(id='planning-conflict', field='planningClarification', type='text',
-                          prompt='Try fewer suggested places, or tell me which requirement you would like to adjust.'),
+        question=_question(Question(id='planning-conflict', field='planningClarification', type='text',
+                                    prompt='Try fewer suggested places, or tell me which requirement you would like to adjust.'),
+                           level),
         extracted=details,
     )
 
 
-def finish_plan(problem, stops, warnings, details, reply) -> ChatResponse:
+def finish_plan(problem, stops, warnings, details, reply, level: explain.Level = explain.DEFAULT_LEVEL) -> ChatResponse:
     stops = travel.attach_transit_summaries(stops)
+    warnings = explain.filter_warnings(warnings, level)
+    reply = explain.shorten_text(reply, level)
     details.update(plannerConstraints=problem.model_dump(mode='json', exclude_none=True),
                    plannerWarnings=warnings, pendingProposal=None, pendingResolution=None)
     return ChatResponse(status='ready', reply=reply, extracted=details, itinerary=stops, warnings=warnings)
@@ -258,7 +280,7 @@ def decide_suggestions(request: ChatRequest) -> ChatResponse:
     has_existing = bool(_existing_stop_ids(request.trip))
     if has_existing and decision.action == 'skip':
         return ChatResponse(status='gathering',
-                            reply='Got it — I kept your current itinerary unchanged.',
+                            reply=explain.shorten_text('Got it — I kept your current itinerary unchanged.', _level(request)),
                             extracted={'pendingProposal': None, 'pendingResolution': None})
     data = proposal.constraints.model_dump(mode='json')
     data['activities'] = [a for a in data['activities'] if a['id'] not in offered or a['id'] in accepted]
@@ -286,7 +308,7 @@ def decide_suggestions(request: ChatRequest) -> ChatResponse:
         reply = 'Your itinerary is ready, including your must-dos and the places you selected.'
     else:
         reply = 'Your itinerary is ready using your existing requirements, without the suggested extras.'
-    return finish_plan(problem, stops, warnings, details, reply)
+    return finish_plan(problem, stops, warnings, details, reply, _level(request))
 
 
 def suggest_hotels(request: ChatRequest) -> ChatResponse:
@@ -294,10 +316,10 @@ def suggest_hotels(request: ChatRequest) -> ChatResponse:
     if _existing_stop_ids(trip):
         raise PlanningError(['Choose where to stay before the first itinerary is built.'])
     travellers = len(request.groupPreferences.members) if request.groupPreferences else max(len(trip.memberIds), 1)
-    extraction = hotels.ask(trip, request.hotelRequest, travellers)
+    extraction = hotels.ask(trip, request.hotelRequest, travellers, _level(request))
     cards = hotels.rank(extraction.hotels, trip, request.hotelRequest)
     proposal = HotelProposal(id=str(uuid.uuid4()), context=proposal_context(trip, request.groupPreferences), hotels=cards)
-    reply = extraction.reply
+    reply = explain.shorten_text(extraction.reply, _level(request))
     if any(c.overBudget or c.overTravel for c in cards):
         reply += ' Some options are over your budget or travel limit, because too few places met both.'
     return ChatResponse(status='gathering', reply=reply, hotels=cards, hotelProposalId=proposal.id,
@@ -344,7 +366,9 @@ def chat(request: ChatRequest) -> ChatResponse:
     details['pendingProposal'] = None
     details['pendingResolution'] = None
     if extraction.status == 'gathering':
-        return ChatResponse(status='gathering', reply=extraction.reply, question=extraction.question, extracted=details)
+        level = _level(request)
+        return ChatResponse(status='gathering', reply=explain.shorten_text(extraction.reply, level),
+                            question=_question(extraction.question, level), extracted=details)
     has_existing = bool(_existing_stop_ids(request.trip))
     raw_constraints = (_prepare_choice_candidates(extraction.constraints, request.trip)
                        if has_existing and extraction.offerChoices else extraction.constraints)
@@ -364,7 +388,31 @@ def chat(request: ChatRequest) -> ChatResponse:
     if wants_cards and additional_activities(problem, request.trip):
         return offer_suggestions(problem, request, details, extraction.reply)
     warnings = list(dict.fromkeys([*warnings, *travel_warnings]))
-    return finish_plan(problem, stops, warnings, details, extraction.reply)
+    return finish_plan(problem, stops, warnings, details, extraction.reply, _level(request))
+
+
+UNCONFIRMED_LABEL = re.compile(r'[\s;,.]*\b(?:opening\s+)?(hours and prices?|prices? and hours|hours|prices?)\s+(?:are\s+|is\s+)?unconfirmed\b\.?\s*$',
+                               re.IGNORECASE)
+
+
+def split_verification(notes: str) -> tuple[str, str]:
+    match = UNCONFIRMED_LABEL.search(notes)
+    if not match:
+        return notes.strip(), 'verified'
+    kind = match.group(1).lower()
+    status = 'hours_unconfirmed' if kind == 'hours' else 'price_unconfirmed' if kind.startswith('price') and 'hours' not in kind else 'unconfirmed'
+    text = notes[:match.start()].strip()
+    if text and text[-1] not in '.!?':
+        text += '.'
+    return text, status
+
+
+def suggestion_card(a) -> PlaceSuggestion:
+    reason, verification = split_verification(a.notes)
+    return PlaceSuggestion(id=a.id, title=a.title, place=a.place,
+                           reason=reason[:600] or 'An additional place to explore based on your trip.',
+                           durationMinutes=a.durationMinutes, costCents=a.costCents,
+                           sourceUrl=a.sourceUrl, verification=verification)
 
 
 def offer_suggestions(problem: PlanningConstraints, request: ChatRequest, details: dict, reply: str) -> ChatResponse:
@@ -389,10 +437,8 @@ def offer_suggestions(problem: PlanningConstraints, request: ChatRequest, detail
     proposal = SuggestionProposal(id=str(uuid.uuid4()), context=proposal_context(trip, request.groupPreferences),
                                   constraints=problem, suggestionIds=[a.id for a in extras])
     details['pendingProposal'] = proposal.model_dump(mode='json', exclude_none=True)
-    suggestions = [PlaceSuggestion(id=a.id, title=a.title, place=a.place,
-                                   reason=a.notes[:600] or 'An additional place to explore based on your trip.',
-                                   durationMinutes=a.durationMinutes, costCents=a.costCents) for a in extras]
-    return ChatResponse(status='gathering', reply=reply, extracted=details,
+    suggestions = [suggestion_card(a) for a in extras]
+    return ChatResponse(status='gathering', reply=explain.shorten_text(reply, _level(request)), extracted=details,
                         suggestions=suggestions, proposalId=proposal.id,
                         canSkipSuggestions=bool(existing_ids) or any(a.id not in offered for a in problem.activities))
 
@@ -416,7 +462,8 @@ def resolve_pick(request: ChatRequest, pending: dict, decision: dict) -> ChatRes
         return offer_suggestions(problem, request, details,
                                  'Got it, I updated the plan with your choice. Pick any extra places you would like to add.')
     warnings = list(dict.fromkeys([*warnings, *travel_warnings]))
-    return finish_plan(problem, stops, warnings, details, 'Got it, I updated your itinerary with that choice.')
+    return finish_plan(problem, stops, warnings, details, 'Got it, I updated your itinerary with that choice.',
+                       _level(request))
 
 
 def change(request: ChangeRequest) -> ChangeResponse:
@@ -463,6 +510,7 @@ def change(request: ChangeRequest) -> ChangeResponse:
     problem = resolution.prepare(problem, request.trip, request.groupPreferences)
     stops, warnings = timed_solve('change', request.trip, problem, pinned=pinned, preserve_all=True)
     stops = travel.attach_transit_summaries(stops)
-    warnings = list(dict.fromkeys([*warnings, *travel_warnings]))
-    return ChangeResponse(summary='Kept your edited times and locked visits, then adjusted the other activities to satisfy the constraints.',
-                          changes=stops, warnings=warnings)
+    warnings = explain.filter_warnings(list(dict.fromkeys([*warnings, *travel_warnings])), request.explanationLevel)
+    summary = explain.shorten_text('Kept your edited times and locked visits, then adjusted the other activities to '
+                                   'satisfy the constraints.', request.explanationLevel)
+    return ChangeResponse(summary=summary, changes=stops, warnings=warnings)

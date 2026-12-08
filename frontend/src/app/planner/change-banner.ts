@@ -23,6 +23,7 @@ const when = (s: Stop) => format(parseISO(s.start), 'EEE d, h:mm a');
     } @else if (store.preview(); as p) {
       <div class="card" role="region" aria-label="Proposed changes">
         <div class="title">Proposed changes <span class="note">not applied yet</span></div>
+        <div class="body">
         <div class="summary">{{ p.summary }}</div>
         @if (diff().length) {
           <ul class="diff">
@@ -34,6 +35,7 @@ const when = (s: Stop) => format(parseISO(s.start), 'EEE d, h:mm a');
           <div class="detail">No times change.</div>
         }
         @for (w of p.warnings; track $index) { <div class="warn">{{ w }}</div> }
+        </div>
         <div class="actions">
           <button class="btn small" (click)="cancel()">Cancel</button>
           <button class="btn small primary" (click)="apply()">Apply changes</button>
@@ -54,8 +56,10 @@ const when = (s: Stop) => format(parseISO(s.start), 'EEE d, h:mm a');
     .info{background:#eef2f7;color:#2b3e55}
     .error{background:#fdecea;color:#8a1c12}
     .done{background:#e8f3ec;color:#1f5a40}
-    .card{margin-bottom:8px;padding:12px 14px;border:1px solid var(--accent-soft);border-left:4px solid var(--accent);border-radius:10px;background:var(--accent-faint)}
-    .title{font-weight:600}
+    .card{display:flex;flex-direction:column;max-height:50vh;margin-bottom:8px;padding:12px 14px;border:1px solid var(--accent-soft);border-left:4px solid var(--accent);border-radius:10px;background:var(--accent-faint)}
+    .title{font-weight:600;flex-shrink:0}
+    .body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+    .card .actions{flex-shrink:0;padding-top:8px}
     .note{margin-left:6px;font-weight:400;font-size:12px;color:var(--muted)}
     .summary{font-size:13px;color:var(--ink-2);margin:2px 0 8px}
     .diff{list-style:none;margin:0 0 8px;padding:0;display:flex;flex-direction:column;gap:4px;font-size:13px}

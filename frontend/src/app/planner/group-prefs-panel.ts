@@ -5,6 +5,8 @@ import { AuthService } from '../core/auth';
 import { mergeGroupPreferences } from '../core/group-prefs';
 import { to12h } from '../core/time';
 import { VoteField, VoteService } from '../core/votes';
+import { ExplanationModeService } from '../core/explanation-mode';
+import { ExplanationMode } from '../core/models';
 
 // Compact group summary under the trip title; expands to merged preferences, the shared budget,
 // group votes on conflicts and "add member" selection
@@ -55,6 +57,17 @@ import { VoteField, VoteService } from '../core/votes';
                   Lowest budget in the group
                 }
               </span>
+            </div>
+
+            <div class="label">Suggestion details</div>
+            <div class="explain-row">
+              <div class="seg" role="radiogroup" aria-label="Suggestion details">
+                @for (m of explain.modes; track m) {
+                  <button type="button" role="radio" [attr.aria-checked]="explain.mode() === m"
+                          [class.on]="explain.mode() === m" (click)="explain.set(m)">{{ modeLabel[m] }}</button>
+                }
+              </div>
+              <span class="hint">How much the planner explains each suggested place.</span>
             </div>
 
             @if (votes.polls().length) {
@@ -123,6 +136,8 @@ import { VoteField, VoteService } from '../core/votes';
     .budget{width:110px}
     .edited{display:flex;align-items:center;gap:6px;margin-left:auto;font-size:12px;color:var(--muted)}
     .pic{width:20px;height:20px;border-radius:50%;font-size:9px;object-fit:cover}
+    .explain-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+    .hint{font-size:12px;color:var(--muted)}
 
     .poll{border:1px solid var(--line-soft);border-radius:8px;padding:8px 10px;margin-bottom:8px}
     .q{display:flex;justify-content:space-between;gap:8px;font-size:13px;font-weight:500;margin-bottom:6px}
@@ -151,6 +166,8 @@ export class GroupPrefsPanel {
   private repo = inject(TripRepo);
   private auth = inject(AuthService);
   open = signal(false);
+  explain = inject(ExplanationModeService);
+  readonly modeLabel: Record<ExplanationMode, string> = { none: 'None', reason: 'Reason', evidence: 'Evidence' };
   err = signal<string | null>(null);
   readonly timeTo12H = to12h;
 
