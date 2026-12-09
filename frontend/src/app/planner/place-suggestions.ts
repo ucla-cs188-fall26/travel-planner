@@ -3,6 +3,7 @@ import { DecimalPipe } from '@angular/common';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { PlaceSuggestion } from '../core/models';
+import { sourceName } from '../core/source';
 
 @Component({
   selector: 'app-place-suggestions',
@@ -12,7 +13,7 @@ import { PlaceSuggestion } from '../core/models';
       <div class="heading">More places to explore</div>
       <p class="intro">
         {{ editing() ? 'Choose places to add to your itinerary.' : 'Choose places to include alongside your must-dos.' }}
-        Hours and prices may be out of date, so check with each venue. Durations are estimates.
+        Hours and prices may be out of date, so check with each venue. Durations and travel times are estimates.
       </p>
       <div class="places">
         @for (place of suggestions(); track place.id) {
@@ -22,6 +23,16 @@ import { PlaceSuggestion } from '../core/models';
             <div class="description">
               <div class="name">{{ place.place.name }}</div>
               <p>{{ place.reason }}</p>
+              @if (place.verification || sourceName(place.sourceUrl)) {
+                <div class="evidence">
+                  @if (place.verification) {
+                    <span class="badge" [class.verified]="place.verification === 'verified'">{{ badge[place.verification] }}</span>
+                  }
+                  @if (sourceName(place.sourceUrl); as site) {
+                    <a class="source" [href]="place.sourceUrl" target="_blank" rel="noopener noreferrer">Source: {{ site }}</a>
+                  }
+                </div>
+              }
               <div class="meta">{{ place.durationMinutes }} min · ~USD {{ place.costCents / 100 | number:'1.0-2' }}/person</div>
             </div>
           </div>
@@ -43,6 +54,10 @@ import { PlaceSuggestion } from '../core/models';
     .place.selected{border-color:#3d5a80;background:#f1f5fa}.description{padding:0 8px 8px 12px;font-size:13px}
     .description p{line-height:1.5;margin:6px 0}.name,.meta{color:#666}.actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
     .previous{color:#666;font-size:12px;margin-top:10px}
+    .evidence{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 4px}
+    .badge{font-size:11px;padding:1px 8px;border-radius:999px;background:#fdf0e1;color:#8a4b0f}
+    .badge.verified{background:#e8f3ec;color:#1f5a40}
+    .source{font-size:12px;color:#3d5a80}
   `],
 })
 export class PlaceSuggestions {
@@ -55,6 +70,13 @@ export class PlaceSuggestions {
   readonly skipped = output<void>();
   readonly refresh = output<void>();
   readonly selected = signal<string[]>([]);
+  readonly sourceName = sourceName;
+  readonly badge: Record<NonNullable<PlaceSuggestion['verification']>, string> = {
+    verified: 'Hours and price verified',
+    hours_unconfirmed: 'Hours estimated',
+    price_unconfirmed: 'Price estimated',
+    unconfirmed: 'Hours and price estimated',
+  };
 
   toggle(id: string, checked: boolean) {
     if (!this.active() || this.disabled() || !this.suggestions().some(p => p.id === id)) return;

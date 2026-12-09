@@ -101,6 +101,8 @@ export const ComparisonSchema = z.object({
 export const PlaceSuggestionSchema = z.object({
   id: z.string(), title: z.string(), place: PlaceSchema, reason: z.string(),
   durationMinutes: z.number().int().min(15).max(720), costCents: z.number().int().nonnegative(),
+  sourceUrl: z.string().nullish(),
+  verification: z.enum(['verified', 'hours_unconfirmed', 'price_unconfirmed', 'unconfirmed']).nullish(),
 });
 
 export const HotelTravelSchema = z.object({

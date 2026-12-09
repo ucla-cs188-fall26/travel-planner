@@ -126,6 +126,8 @@ class PlaceSuggestion(BaseModel):
     reason: str
     durationMinutes: int = Field(ge=15, le=720)
     costCents: int = Field(ge=0)
+    sourceUrl: str | None = None
+    verification: Literal['verified', 'hours_unconfirmed', 'price_unconfirmed', 'unconfirmed'] | None = None
 
 
 class HotelTravel(BaseModel):

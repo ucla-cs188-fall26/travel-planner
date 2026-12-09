@@ -2,7 +2,7 @@ import json
 import math
 from concurrent.futures import ThreadPoolExecutor
 
-from . import llm, travel
+from . import explain, llm, travel
 from .constraints import HotelExtraction, HotelOption
 from .schemas import HotelRequest, HotelSuggestion, HotelTravel, Place, Trip
 
@@ -42,8 +42,8 @@ def request_context(trip: Trip, request: HotelRequest, travellers: int) -> dict:
 
 def ask(trip: Trip, request: HotelRequest, travellers: int) -> HotelExtraction:
     context = request_context(trip, request, travellers)
-    return llm.ask_json(INSTRUCTIONS + '\nREQUEST DATA:\n' + json.dumps(context, ensure_ascii=False),
-                        HotelExtraction, web=True)
+    return llm.ask_json(INSTRUCTIONS + '\n' + explain.PROMPT_RULE
+                        + '\nREQUEST DATA:\n' + json.dumps(context, ensure_ascii=False), HotelExtraction, web=True)
 
 
 def _locate(options: list[HotelOption], anchors: list[str], destination: str) -> tuple[list[Place], list[Place | None]]:
