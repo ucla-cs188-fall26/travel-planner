@@ -4,8 +4,8 @@ from datetime import datetime
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import llm, planner
-from backend.constraints import Extraction, PlanningConstraints
+from backend import llm, planner, resolution
+from backend.constraints import Extraction, Hours, PlanningConstraints
 from backend.main import app
 from backend.schemas import GroupPreferences, Trip
 from backend.solver import PlanningError, prepare_constraints, solve
@@ -77,10 +77,18 @@ def test_unsat_never_relaxes_required_overlap(trip, problem):
 
 
 def test_fixed_appointments_cannot_be_dropped_to_meet_budget(trip, problem):
+    # Anchor supremacy: fixed appointments are never dropped for budget; instead they emit an over-budget warning.
     data = problem.model_dump(mode='json')
     data['activities'][1].update(fixedStart='2026-11-20T12:00:00', costCents=100000)
+    stops, warnings = solve(trip, PlanningConstraints.model_validate(data))
+    assert any(s.id == 'Lunch' and s.start == '2026-11-20T12:00:00' for s in stops)
+    assert any('over the daily budget' in w for w in warnings)
+
+    # Non-anchor required activities without fixedStart still cannot break the daily budget.
+    non_anchor = problem.model_dump(mode='json')
+    non_anchor['activities'][1].update(required=True, costCents=100000)
     with pytest.raises(PlanningError):
-        solve(trip, PlanningConstraints.model_validate(data))
+        solve(trip, PlanningConstraints.model_validate(non_anchor))
 
 
 def test_group_budget_is_authoritative(trip, problem):
@@ -98,6 +106,93 @@ def test_group_hours_and_pace_are_authoritative(trip, problem):
     assert prepared.activeHours.start == '10:00'
     assert prepared.activeHours.end == '17:00'
     assert prepared.maxActivitiesPerDay <= 3
+
+
+@pytest.mark.parametrize('start,end,expected_end_min', [
+    ('09:00', '00:00', 1440),
+    ('09:00', '02:00', 1560),
+    ('10:00', '03:00', 1620),
+])
+def test_hours_accepts_late_night_bedtimes_past_midnight(start, end, expected_end_min):
+    hours = Hours(start=start, end=end)
+    assert hours.end_minutes == expected_end_min
+    assert hours.ends_next_day is True
+    assert '(next day)' in hours.label()
+
+
+@pytest.mark.parametrize('start,end', [
+    ('10:00', '08:00'),
+    ('10:00', '04:00'),
+    ('09:00', '09:00'),
+    ('02:00', '01:00'),
+])
+def test_hours_rejects_invalid_bedtime_ordering(start, end):
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        Hours(start=start, end=end)
+
+
+def test_prepare_constraints_and_solve_handle_past_midnight_bedtime(trip):
+    late_raw = PlanningConstraints.model_validate({
+        'activeHours': {'start': '09:00', 'end': '03:00'},
+        'maxActivitiesPerDay': 2,
+        'startsFromHotel': True,
+        'travelMinutes': 30,
+        'activities': [
+            {
+                'id': 'Museum', 'title': 'Museum', 'place': {'name': 'Museum'},
+                'durationMinutes': 90,
+                'windows': [{'date': '2026-11-20', 'start': '10:00', 'end': '17:00'}],
+                'required': True, 'anchorIndices': [0], 'costCents': 1000, 'preferenceScore': 80,
+            },
+            {
+                'id': 'JazzClub', 'title': 'Jazz Club', 'place': {'name': 'Jazz Club'},
+                'durationMinutes': 120,
+                'windows': [{'date': '2026-11-20', 'start': '21:00', 'end': '23:45'}],
+                'required': True, 'costCents': 2000, 'preferenceScore': 70,
+            },
+            {
+                'id': 'Brunch', 'title': 'Brunch', 'place': {'name': 'Brunch'},
+                'durationMinutes': 90,
+                'windows': [{'date': '2026-11-21', 'start': '10:30', 'end': '15:00'}],
+                'required': True, 'costCents': 1500, 'preferenceScore': 60,
+            },
+        ],
+    })
+    group = GroupPreferences.model_validate({'merged': {'activeHours': {'start': '10:00', 'end': '02:00'}}})
+    prepared = prepare_constraints(late_raw, trip, group)
+    assert prepared.activeHours.start == '10:00'
+    assert prepared.activeHours.end == '02:00'
+
+    # Group bedtime 23:00 narrows raw 03:00 cleanly without lexicographical string errors
+    earlier_group = GroupPreferences.model_validate({'merged': {'activeHours': {'start': '10:00', 'end': '23:00'}}})
+    narrowed = prepare_constraints(late_raw, trip, earlier_group)
+    assert narrowed.activeHours.start == '10:00'
+    assert narrowed.activeHours.end == '23:00'
+
+    # Same-day raw 18:00 stays narrower than group 02:00 next day
+    daytime_raw = late_raw.model_copy(update={'activeHours': Hours(start='09:00', end='18:00')})
+    kept_daytime = prepare_constraints(daytime_raw, trip, group)
+    assert kept_daytime.activeHours.start == '10:00'
+    assert kept_daytime.activeHours.end == '18:00'
+
+    # Solver schedules late-night activity + 30-min hotel return past midnight cleanly
+    stops, warnings = solve(trip, prepared)
+    ids = {s.id for s in stops}
+    assert {'Museum', 'JazzClub', 'Brunch'} <= ids
+    assert not any('falls outside your usual hours' in w for w in warnings)
+
+    # Resolution helpers treat past-midnight hours as covering late evening windows
+    night_owl_group = GroupPreferences.model_validate({
+        'members': [
+            {'uid': 'u1', 'name': 'Alex', 'preferences': {'activeHours': {'start': '10:00', 'end': '02:00'}}},
+            {'uid': 'u2', 'name': 'Sam', 'preferences': {'activeHours': {'start': '09:00', 'end': '21:00'}}},
+        ],
+        'merged': {'activeHours': {'start': '10:00', 'end': '21:00'}},
+    })
+    opt = resolution.Option('hours', {'activeHours': {'start': '10:00', 'end': '23:30'}}, 'Extend to 23:30')
+    other = resolution.Option('skip', {'skip': ['JazzClub']}, 'Skip Jazz Club')
+    assert resolution._suits(opt, other, night_owl_group) == ['Alex']
 
 
 def test_missing_anchor_and_out_of_trip_windows_are_rejected(trip, problem):

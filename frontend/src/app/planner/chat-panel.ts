@@ -1,5 +1,6 @@
 import { Component, ElementRef, afterRenderEffect, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { MarkdownComponent } from 'ngx-markdown';
 import { MatChipsModule } from '@angular/material/chips';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
@@ -19,7 +20,7 @@ import { HotelCards } from './hotel-cards';
 // Center pane: trip title, group summary, and chat conversation
 @Component({
   selector: 'app-chat-panel',
-  imports: [FormsModule, MarkdownComponent, MatChipsModule, MatProgressSpinnerModule, ComparisonCard,
+  imports: [FormsModule, RouterLink, MarkdownComponent, MatChipsModule, MatProgressSpinnerModule, ComparisonCard,
             GroupPrefsPanel, PlaceSuggestions, ChangeBanner, HotelForm, HotelCards],
   template: `
     @if (store.activeTrip(); as trip) {
@@ -31,7 +32,34 @@ import { HotelCards } from './hotel-cards';
 
       <div class="log" #log> <!-- Message history -->
         @if (store.messages().length === 0) {
-          <div class="hint">Tell the planner what your group wants, or get a first itinerary from your trip details below.</div>
+          @if (showFirstPlan(trip)) {
+            <section class="first-plan hero" aria-label="Start your itinerary">
+              <div class="hero-eyebrow">Next step</div>
+              <h2 class="first-plan-title">Build your first itinerary</h2>
+              <p class="first-plan-hint">
+                We’ll pick a hotel, suggest places tailored to your group’s preferences, and schedule everything around your must-dos.
+              </p>
+              <ol class="hero-steps">
+                <li><span>1</span> Choose where to stay</li>
+                <li><span>2</span> Pick recommended places</li>
+                <li><span>3</span> Review calendar &amp; map</li>
+              </ol>
+              <button class="btn primary cta" type="button" (click)="suggestItinerary()" [disabled]="store.loading()">
+                {{ store.loading() ? 'Planning…' : 'Suggest first itinerary' }}
+                @if (!store.loading()) { <span aria-hidden="true">→</span> }
+              </button>
+              <div class="hero-foot">
+                @if (store.profileSaved() === false) {
+                  Haven’t set your budget, pace, or active hours yet?
+                  <a routerLink="/profile">Complete your Profile first</a>.
+                } @else {
+                  Want to include specific ideas? Type them in the box below before clicking.
+                }
+              </div>
+            </section>
+          } @else {
+            <div class="hint">Tell the planner what your group wants, or use the controls below to keep planning.</div>
+          }
         }
         @for (m of store.messages(); track m.id) {
           <div class="msg" [class.user]="m.role === 'user'">
@@ -88,14 +116,15 @@ import { HotelCards } from './hotel-cards';
                         (bookedHotel)="useBookedHotel($event)" (skipped)="skipHotel()" />
       }
 
-      @if (trip.stops.length === 0 && !trip.details['pendingProposal'] && !trip.details['pendingHotelProposal'] && !hotelFormOpen()) {
-        <div class="first-plan">
+      @if (showFirstPlan(trip) && store.messages().length > 0) {
+        <div class="first-plan dock">
           <div>
-            <div class="first-plan-title">Your itinerary starts here</div>
-            <div class="first-plan-hint">Discover places, choose your favourites, then build a first itinerary.</div>
+            <div class="first-plan-title">Ready for your first itinerary?</div>
+            <div class="first-plan-hint">Pick a hotel, choose suggested places, and build a schedule from your trip details.</div>
           </div>
-          <button class="btn primary" type="button" (click)="suggestItinerary()" [disabled]="store.loading()">
+          <button class="btn primary cta" type="button" (click)="suggestItinerary()" [disabled]="store.loading()">
             {{ store.loading() ? 'Planning…' : 'Suggest first itinerary' }}
+            @if (!store.loading()) { <span aria-hidden="true">→</span> }
           </button>
         </div>
       }
@@ -113,7 +142,44 @@ import { HotelCards } from './hotel-cards';
         </div>
       </form>
     } @else {
-      <div class="empty">Create or select a trip to start planning</div>
+      <div class="empty-wrap">
+        <section class="empty-card" aria-label="Getting started">
+          <div class="hero-eyebrow">Getting started</div>
+          <h2>Plan your trip in 3 steps</h2>
+          <ol class="guide-steps">
+            <li [class.done]="store.profileSaved() === true">
+              <span class="num">{{ store.profileSaved() === true ? '✓' : '1' }}</span>
+              <div>
+                <div class="step-title">
+                  Save your travel preferences
+                  @if (store.profileSaved() === true) { <span class="done-tag">Done</span> }
+                </div>
+                <div class="step-desc">
+                  Set your daily budget, active hours, pace, interests, and dietary needs in
+                  <a routerLink="/profile">Profile</a>.
+                </div>
+              </div>
+            </li>
+            <li>
+              <span class="num">2</span>
+              <div>
+                <div class="step-title">Create or select a trip</div>
+                <div class="step-desc">Click <strong>+ New trip</strong> in the left sidebar and enter your destination, dates, and must-dos.</div>
+              </div>
+            </li>
+            <li>
+              <span class="num">3</span>
+              <div>
+                <div class="step-title">Suggest your first itinerary</div>
+                <div class="step-desc">Pick a hotel, check the suggested places you like, and review the generated calendar &amp; map.</div>
+              </div>
+            </li>
+          </ol>
+          @if (store.profileSaved() === false) {
+            <a class="btn primary cta" routerLink="/profile">Set up Profile first →</a>
+          }
+        </section>
+      </div>
     }`,
   styles: [`
     :host{display:flex;flex-direction:column;height:100%;min-height:0;background:var(--surface)}
@@ -131,14 +197,40 @@ import { HotelCards } from './hotel-cards';
     .q-prompt{font-weight:600;margin-bottom:6px}
     .q-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
     .stay{font-size:13px;color:var(--muted);margin-top:2px}
-    .first-plan{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:0 24px 8px;padding:14px 16px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
-    .first-plan-title{font-weight:600}.first-plan-hint{font-size:13px;color:var(--muted);margin-top:2px}
+    .first-plan{border:1.5px solid var(--accent-soft);border-radius:14px;background:linear-gradient(135deg,var(--accent-faint) 0%,var(--card) 100%);
+                box-shadow:0 4px 16px rgba(196,80,47,.08)}
+    .first-plan.hero{margin:auto 0;padding:24px;display:flex;flex-direction:column;align-items:flex-start;gap:12px}
+    .first-plan.dock{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin:0 24px 10px;padding:14px 18px}
+    .hero-eyebrow{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--accent)}
+    .first-plan-title{font-family:var(--serif);font-size:20px;font-weight:600;color:var(--ink)}
+    .first-plan.dock .first-plan-title{font-size:16px}
+    .first-plan-hint{font-size:13.5px;color:var(--ink-2);margin:0;line-height:1.5;max-width:520px}
+    .hero-steps{display:flex;flex-wrap:wrap;gap:8px 16px;list-style:none;margin:2px 0 4px;padding:0;font-size:12.5px;color:var(--ink-2)}
+    .hero-steps li{display:inline-flex;align-items:center;gap:6px}
+    .hero-steps span{display:inline-flex;align-items:center;justify-content:center;width:19px;height:19px;border-radius:50%;
+                     background:var(--card);border:1px solid var(--accent-soft);color:var(--accent);font-size:11px;font-weight:700}
+    .cta{height:40px;padding:0 18px;font-size:14px;font-weight:600;border-radius:10px;text-decoration:none;
+         box-shadow:0 2px 8px rgba(196,80,47,.22)}
+    .hero-foot{font-size:12.5px;color:var(--muted)}
+    .hero-foot a{color:var(--accent);font-weight:600}
     .composer{margin:0 24px 16px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:10px 12px 8px}
     .composer:focus-within{border-color:#cfc7b9}
     textarea{width:100%;box-sizing:border-box;resize:none;border:0;outline:0;background:transparent;font:14px/1.5 var(--sans);color:var(--ink)}
     .foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:4px}
     .foot span{font-size:12px;color:var(--muted)}
-    .empty{padding:32px 24px;color:var(--muted)}`],
+    .empty-wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:24px}
+    .empty-card{width:100%;max-width:480px;padding:24px 26px;border:1px solid var(--line);border-radius:14px;background:var(--card);
+                display:flex;flex-direction:column;gap:12px;align-items:flex-start}
+    .empty-card h2{font-size:21px}
+    .guide-steps{list-style:none;margin:4px 0;padding:0;display:flex;flex-direction:column;gap:12px;width:100%}
+    .guide-steps li{display:flex;align-items:flex-start;gap:12px}
+    .guide-steps .num{flex-shrink:0;width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;
+                      background:var(--accent-faint);color:var(--accent);font-size:12px;font-weight:700;margin-top:1px}
+    .guide-steps li.done .num{background:#e4f3ec;color:var(--good)}
+    .step-title{font-weight:600;color:var(--ink);display:flex;align-items:center;gap:6px}
+    .done-tag{font-size:11px;font-weight:600;color:var(--good);background:#e4f3ec;padding:1px 7px;border-radius:999px}
+    .step-desc{font-size:13px;color:var(--ink-2);margin-top:2px}
+    .step-desc a{color:var(--accent);font-weight:600}`],
 })
 export class ChatPanel {
   store = inject(TripStore);
@@ -192,6 +284,11 @@ export class ChatPanel {
   retry() { this.send(this.lastText, {}, this.lastDecision, this.lastHotel); }
 
   hotelOf(trip: Trip): Hotel | null { return (trip.details['hotel'] as Hotel | undefined) ?? null; }
+
+  showFirstPlan(trip: Trip): boolean {
+    return trip.stops.length === 0 && !trip.details['pendingProposal']
+      && !trip.details['pendingHotelProposal'] && !this.hotelFormOpen();
+  }
 
   needsHotel(trip: Trip): boolean { return !trip.stops.length && !trip.details['hotel'] && !trip.details['hotelSkipped']; }
 

@@ -28,24 +28,25 @@ describe('Calendar details modal', () => {
 
   it('opens details in a separate dialog overlay and clears selection on dismiss', async () => {
     const fixture = TestBed.createComponent(CalendarPanel);
+    const store = TestBed.inject(TripStore);
     fixture.detectChanges();
-    const click = fixture.componentInstance.options().eventClick as (info: unknown) => void;
-    click({ event: { id: stop.id } });
+    store.selectedStopId.set(stop.id);
     fixture.detectChanges();
     await fixture.whenStable();
     const dialogs = TestBed.inject(MatDialog);
     expect(dialogs.openDialogs).toHaveLength(1);
     expect(document.querySelector('mat-dialog-container')?.textContent).toContain('French lunch');
     expect(fixture.nativeElement.querySelector('mat-dialog-container')).toBeNull();
-    expect(document.querySelector<HTMLInputElement>('mat-dialog-container input[type="time"]')?.value).toBe('11:00');
+    const timeInputs = [...document.querySelectorAll<HTMLInputElement>('mat-dialog-container app-time-field input')];
+    expect(timeInputs.slice(0, 2).map(i => i.value)).toEqual(['11', '00']);
     // A store update for the same activity must not open another copy of the modal.
-    TestBed.inject(TripStore).updateStop(stop.id, { locked: true });
+    store.updateStop(stop.id, { locked: true });
     fixture.detectChanges();
     expect(dialogs.openDialogs).toHaveLength(1);
     const closed = firstValueFrom(dialogs.openDialogs[0].afterClosed());
     dialogs.closeAll();
     await closed;
-    expect(TestBed.inject(TripStore).selectedStopId()).toBeNull();
+    expect(store.selectedStopId()).toBeNull();
   });
 
   it('dismisses the details when the active trip changes', async () => {

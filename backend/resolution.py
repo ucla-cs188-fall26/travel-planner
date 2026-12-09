@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from pydantic import BaseModel, ValidationError
 
 from . import llm, travel
-from .constraints import Hours, PlanningConstraints
+from .constraints import Hours, PlanningConstraints, clock_minutes
 from .schemas import ChatRequest, Comparison, ComparisonOption, GroupPreferences, Trip
 from .solver import PlanningError, prepare_constraints, solve
 
@@ -109,8 +109,8 @@ def _covering_hours(problem: PlanningConstraints, activity_id: str) -> dict | No
     if activity is None:
         return None
     window = min(activity.windows, key=lambda w: w.start)
-    start = min(problem.activeHours.start, window.start)
-    end = max(problem.activeHours.end, window.end)
+    start = problem.activeHours.start if problem.activeHours.start_minutes <= clock_minutes(window.start) else window.start
+    end = problem.activeHours.end if problem.activeHours.end_minutes >= clock_minutes(window.end) else window.end
     try:
         return Hours(start=start, end=end).model_dump()
     except ValidationError:
@@ -204,8 +204,15 @@ def _suits(option: Option, other: Option, group: GroupPreferences | None) -> lis
         elif option.kind == 'budget':
             ok = p.budgetPerDay is None or p.budgetPerDay >= option.decision['budgetPerDay']
         elif option.kind == 'hours':
-            h = option.decision['activeHours']
-            ok = p.activeHours is None or (p.activeHours.start <= h['start'] and p.activeHours.end >= h['end'])
+            if p.activeHours is None:
+                ok = True
+            else:
+                try:
+                    member_h = Hours.model_validate(p.activeHours.model_dump())
+                    option_h = Hours.model_validate(option.decision['activeHours'])
+                    ok = member_h.start_minutes <= option_h.start_minutes and member_h.end_minutes >= option_h.end_minutes
+                except ValidationError:
+                    ok = False
         elif option.kind == 'count':
             ok = PACE_CAPS.get(p.pace, 12) >= option.decision['maxActivitiesPerDay']
         else: 
@@ -218,7 +225,7 @@ def _suits(option: Option, other: Option, group: GroupPreferences | None) -> lis
 def _facts(option: Option) -> tuple[str, str, str]:
     p = option.problem
     cost = f'Up to ${p.dailyBudgetCents / 100:.0f}/person/day' if p.dailyBudgetCents is not None else 'No daily budget cap'
-    hours = f'{p.activeHours.start}–{p.activeHours.end} each day, up to {p.maxActivitiesPerDay} places a day'
+    hours = f'{p.activeHours.label()} each day, up to {p.maxActivitiesPerDay} places a day'
     stop_count = sum(1 for s in option.stops if not travel.is_auto_transit(s))
     if option.kind == 'skip':
         location = f'Skips {option.title.removeprefix("Skip ")}; {stop_count} stops planned'

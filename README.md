@@ -67,7 +67,7 @@ backend/.venv/bin/python -m pip install -r backend/requirements.txt
 **Windows**
 
 ```bat
-py -3.11 -m venv backend\.venv
+py -3 -m venv backend\.venv
 backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 ```
 
@@ -153,13 +153,15 @@ the backend is running and shows whether `llmConfigured` and `mapsConfigured` ar
 agrees on, with explicit user approval for hotels, suggested places, and schedule changes.
 
 1. Open [http://localhost:4200](http://localhost:4200) and click **Sign in with Google**.
-2. Open the **Profile** page and save travel preferences (daily budget, hotel budget per night,
-   max travel from hotel, wake-up/bedtime active hours, interests, dietary needs, activity level,
-   and pace). Additional group members can do the same on their own accounts.
-3. Click **New Trip** and enter a trip name, destination, start/end dates, must-do activities
-   (anchors), and optional member emails (each member must have signed in at least once).
-   For a quick example, use **Paris with Friends**, a 2–3 day range, and **Louvre** and
-   **Eiffel Tower** as must-dos.
+2. Open the **Profile** page (or follow the first-time setup prompt on Planner) and save travel
+   preferences (daily budget, hotel budget per night, max travel from hotel to must-dos,
+   wake-up/bedtime active hours including late-night bedtimes up to 3:00 AM next day, interests,
+   dietary needs including custom entries, activity level, and pace). Additional group members can
+   do the same on their own accounts.
+3. Click **New Trip** and enter a trip name, destination, start/end dates using the calendar date
+   range picker, must-do activities (anchors), and optional member emails (each member must have
+   signed in at least once). For a quick example, use **Paris with Friends**, a 2–3 day range, and
+   **Louvre** and **Eiffel Tower** as must-dos.
 4. Expand the **group preferences panel** under the trip title to review merged preferences and
    adjust the shared daily budget. When members disagree on pace, activity level, or
    non-overlapping active hours, cast live **Group votes** so the winning choice becomes the
@@ -206,10 +208,6 @@ agrees on, with explicit user approval for hotels, suggested places, and schedul
 choice cards remain usable after reopening the trip while that proposal is current. Choosing or
 skipping suggestions reuses saved candidates without another LLM call; changing trip details or
 group preferences requires a fresh proposal.
-
-**Optional mock mode:** Run `node mock-server/server.js` from the repository root and
-`npm run start:mock` from `frontend` for canned API responses. This does not demonstrate
-the real LLM + Z3 scenarios above.
 
 ## Planning behavior
 

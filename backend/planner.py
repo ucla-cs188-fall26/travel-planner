@@ -67,6 +67,7 @@ Rules:
   so never say route lookup is unavailable or that travel times are rough defaults.
   Never include auto-generated transit stops (category="transit") as activities.
   Honor group activeHours, budgetPerDay and pace. Relaxed/balanced/packed caps are 3/5/7 visits per day.
+  activeHours.end may be past midnight (00:00–03:00 meaning next-day late-night bedtime); keep activity visit windows same-day (00:00–23:59).
   Budget and availability are hard. Dietary/accessibility constraints require suitable candidates;
   disclose that suitability is estimated and must be confirmed, or ask a question if uncertain.
 - Do not encode overnight hotel stays as daytime activities. Overnight events are not supported yet.

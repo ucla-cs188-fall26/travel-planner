@@ -6,7 +6,7 @@ import { addDays, differenceInCalendarDays, format, isSameMonth, parseISO } from
 import { TripStore } from '../core/trip-store';
 import { RoutesService } from '../core/routes';
 import { Stop } from '../core/models';
-import { timeOf } from '../core/time';
+import { activeHoursRange, timeOf } from '../core/time';
 import { Router, RouterLink } from '@angular/router';
 
 const HOUR = 56;     
@@ -19,9 +19,6 @@ const MODE_WORD = { WALK: 'walk', DRIVE: 'drive', BICYCLE: 'ride' } as const;
 
 // Minutes since midnight
 const mins = (iso: string) => Number(iso.slice(11, 13)) * 60 + Number(iso.slice(14, 16));
-
-// Minutes since midnight from "HH:mm"
-const hm = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
 
 interface Block { stop: Stop; top: number; height: number; lane: number; lanes: number; color: string; }
 interface Leg { top: number; height: number; label: string; tight: boolean; }
@@ -204,9 +201,10 @@ export class SchedulePage {
     // Hours showing the group's active hours or trip stops low and high limit
     private hours = computed(() => {
     const active = this.store.groupPrefs()?.merged.activeHours;
+    const range = active ? activeHoursRange(active) : null;
     const stops = this.store.stops();
-    let from = active ? Math.floor(hm(active.start) / 60) : 8;
-    let to = active ? Math.ceil(hm(active.end) / 60) : 20;
+    let from = range ? Math.floor(range.start / 60) : 8;
+    let to = range ? Math.min(24, Math.ceil(range.end / 60)) : 20;
     if (stops.length) {
         from = Math.min(from, Math.floor(Math.min(...stops.map(s => mins(s.start))) / 60));
         to = Math.max(to, Math.ceil(Math.max(...stops.map(s => mins(s.end))) / 60));
@@ -217,10 +215,12 @@ export class SchedulePage {
     // Grey shaded out areas for time outside the group's active hours
     offHours = computed(() => {
         const active = this.store.groupPrefs()?.merged.activeHours;
-        if (!active) return null;
+        const range = active ? activeHoursRange(active) : null;
+        if (!range) return null;
         const { from, to } = this.hours();
-        const top = Math.max(0, (hm(active.start) - from * 60) / 60 * HOUR);
-        const bottom = Math.max(0, (hm(active.end) - from * 60) / 60 * HOUR);
+        const top = Math.max(0, (range.start - from * 60) / 60 * HOUR);
+        const dayEnd = Math.min(1440, range.end);
+        const bottom = Math.max(0, (dayEnd - from * 60) / 60 * HOUR);
         const height = (to - from) * HOUR;
         return { before: top, afterTop: Math.min(bottom, height), after: Math.max(0, height - bottom) };
     });

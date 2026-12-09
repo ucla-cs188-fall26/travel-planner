@@ -15,6 +15,7 @@ export class TripStore {
   readonly pendingQuestion = signal<Question | null>(null); //follow-up question waiting for an answer
   readonly pendingComparison = signal<Comparison | null>(null); //preference comparison waiting for a pick
   readonly loading = signal(false);
+  readonly profileSaved = signal<boolean | null>(null); //null = unknown, false = new user without saved prefs, true = saved
 
   //changes proposed by the LLM, shown before the user confirms
   readonly preview = signal<{ summary: string; stops: Stop[]; warnings: string[] } | null>(null);
