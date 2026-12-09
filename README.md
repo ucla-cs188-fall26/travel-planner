@@ -1,13 +1,15 @@
-# Travel Planner
+# routed (Travel Planner)
 
 Angular frontend, Firebase Auth/Firestore storage, and a Python FastAPI backend that uses an
-OpenAI-compatible LLM to extract constraints and Z3 to schedule activities.
+OpenAI-compatible LLM to extract constraints, Google Places & Routes APIs for real travel times,
+and Z3 to schedule activities.
 
 ```text
 Browser → Angular :4200 → /api proxy → FastAPI :8000
-                                      ├─ llm.py → configured LLM provider
-                                      └─ validated constraints → Z3 → Stop[] → calendar
-Browser → Firebase Auth / Firestore and Google Maps / Places
+                                      ├─ llm.py → configured LLM provider (with web search)
+                                      ├─ travel.py / hotels.py → Google Places & Routes APIs
+                                      └─ validated constraints → Z3 → Stop[] → calendar / map / schedule
+Browser → Firebase Auth / Firestore and Google Maps / Places / Routes
 ```
 
 ## Submission Links
@@ -35,8 +37,12 @@ Browser → Firebase Auth / Firestore and Google Maps / Places
 - Firebase web app configuration with Google sign-in enabled, `localhost` authorized
   for authentication, and a Firestore database with rules permitting the app's user,
   trip, and trip-message operations for authorized users.
-- A Google Maps API key with Maps JavaScript API and Places API (New) enabled,
-  plus a map ID, for the map view and place lookup.
+- A Google Maps browser API key with **Maps JavaScript API**, **Places API (New)**, and
+  **Routes API** enabled, plus a Google Maps **Map ID**, for the map view, place lookup,
+  and street routes.
+- *(Recommended for real travel times & transit blocks)* A server-side Google Maps API key
+  (no HTTP Referer restriction) with **Places API (New)** and **Routes API** enabled for
+  `backend/.env`. Without it, the backend falls back to a fixed 30-minute travel buffer.
 
 Use the team's configured Firebase/Google Maps project if you have access. Configuration
 files and API credentials are not included in the repository; obtain them from the team
@@ -78,9 +84,13 @@ cp backend/.env.example backend/.env
 ```bat
 copy backend\.env.example backend\.env
 ```
-Edit `backend/.env` and set `API_KEY`, `BASE_URL`, and `MODEL` for your provider.
-The backend loads this file independently of the shell's working directory. The LLM API key
-stays in the backend and is never returned by health checks.
+Edit `backend/.env` and set:
+- `API_KEY`, `BASE_URL`, and `MODEL` for your OpenAI-compatible LLM provider.
+- `GOOGLE_MAPS_API_KEY` for server-side place lookup, hotel travel times, pairwise real travel
+  times, and automatic public transit blocks (optional; omits live travel times if left blank).
+
+The backend loads this file independently of the shell's working directory. API keys stay in
+the backend and are never returned by health checks.
 
 ### 3. Configure the frontend
 
@@ -131,77 +141,106 @@ npm start
 ```
 
 Open [http://localhost:4200](http://localhost:4200). Requests to `/api` are proxied to
-FastAPI on port 8000. [The health endpoint](http://127.0.0.1:8000/api/health) can confirm
-that the backend is running and LLM settings are present; it does not test a provider call.
-Keep both terminals running while trying the scenario below.
+FastAPI on port 8000. [The health endpoint](http://127.0.0.1:8000/api/health) confirms that
+the backend is running and shows whether `llmConfigured` and `mapsConfigured` are true
+(without making a live provider call). Keep both terminals running while trying the scenarios below.
 
-## Core Scenario Walkthrough
+## Core Scenario Walkthroughs
 
-**Goal:** Turn natural-language travel preferences into an editable itinerary that satisfies
-explicit scheduling constraints, with user approval of suggested places and schedule changes.
+### Scenario 1: Planning a group trip before departure
 
-1. Open the app and click **Sign in with Google**.
-2. Create a **New Trip** with a name, destination, start/end dates, and must-do activities.
-   For a small example, use Paris, a single day, and Luxembourg Gardens as a must-do.
-   Members are optional; leave them empty for a solo walkthrough.
-3. Enter preferences in chat, for example:
-   > Plan a relaxed day in Paris, 09:00–18:00, with Luxembourg Gardens and French food.
-   > USD 60 per person for today's activities and meals.
+**Goal:** Turn conflicting group preferences and must-dos into a realistic itinerary everyone
+agrees on, with explicit user approval for hotels, suggested places, and schedule changes.
 
-   Send the message, or click **Suggest first itinerary** to use the trip details and
-   preferences currently typed in the composer. Answer any follow-up questions.
-4. Review the suggested place cards, select the places you want, and click
-   **Build with selected places**. The backend converts the request to structured
-   constraints and uses Z3 to schedule the must-dos and selected places. If constraints
-   conflict, follow the explanation and revise the selection or preferences.
-5. Inspect the generated itinerary in the calendar and map. The feasible schedule is saved
-   to Firestore; map coordinates are enriched afterward. Open an activity to see its details
-   and review the planning warnings/estimates.
-6. Change an unlocked activity's time by dragging/resizing it in the calendar, or open its
-   details, edit the date/start/end, and click **Save time**. Unlock it first if necessary.
-   The backend checks the edit against saved constraints and proposes an updated schedule.
-   Review the changes and choose **Accept** to save them or **Revert** to restore the prior
-   schedule. If the edit is infeasible, use the displayed conflict explanation and recovery controls.
-7. Reload the app and reopen the trip to confirm that the saved itinerary and chat history persist.
+1. Open [http://localhost:4200](http://localhost:4200) and click **Sign in with Google**.
+2. Open the **Profile** page and save travel preferences (daily budget, hotel budget per night,
+   max travel from hotel, wake-up/bedtime active hours, interests, dietary needs, activity level,
+   and pace). Additional group members can do the same on their own accounts.
+3. Click **New Trip** and enter a trip name, destination, start/end dates, must-do activities
+   (anchors), and optional member emails (each member must have signed in at least once).
+   For a quick example, use **Paris with Friends**, a 2–3 day range, and **Louvre** and
+   **Eiffel Tower** as must-dos.
+4. Expand the **group preferences panel** under the trip title to review merged preferences and
+   adjust the shared daily budget. When members disagree on pace, activity level, or
+   non-overlapping active hours, cast live **Group votes** so the winning choice becomes the
+   trip setting.
+5. Click **Suggest first itinerary** (or send a message in chat).
+   - First, the planner asks where you will stay (**First, where will you stay?**): search for
+     hotels with **Find hotels** and click **Stay here** on one of the hotel cards (which show
+     estimated nightly prices and real travel times to must-dos), enter an existing booking via
+     **I already booked**, or choose **Skip for now**.
+   - Next, review the suggested place cards, check the places you want, and click
+     **Build with selected places** (or **Skip these places** / **Suggest other places**).
+6. The backend converts the merged preferences, chosen hotel, must-dos, and selected places into
+   constraints and runs Z3 using real travel times from Google Places & Routes APIs. Inspect the
+   generated itinerary across:
+   - **Calendar** (Month and Day views, with must-dos locked and automatic transit blocks when
+     walking exceeds 20 minutes).
+   - **Map** (hotel `H` pin, numbered stop pins, street routes, day filter, and Walk/Transit,
+     Drive, or Bike travel modes).
+   - **Schedule** tab (week view of time blocks with travel times between stops and shaded
+     off-hours).
+7. Ask the planner in chat to move an activity (e.g., move dinner later), ask for more place
+   ideas for a specific day (returned as selectable cards without altering other days), or click
+   an unlocked stop to edit its date/time and click **Save time** (unlock it first if needed).
+   Review the **Proposed changes** preview (moved/added/removed diff and warnings), then click
+   **Apply changes** (or **Cancel**). After applying, click **Undo** if needed.
+8. Reload the app and reopen the trip to confirm the itinerary, hotel, group settings, and chat
+   history persist in Firestore.
 
-**Expected outcome:** A saved, editable itinerary containing the must-do and selected places,
-with times consistent with the modeled constraints. The technical insight is to use an LLM
-for interpreting preferences and Z3 for enforcing scheduling constraints, then reuse those
-constraints when the user edits the calendar.
+### Scenario 2: Replanning a day mid-trip
 
-**Recommendation controls:** **Suggest other places** refreshes the choices. Previously saved
-choice cards remain usable after reopening the trip while that proposal is current.
-Choosing/skipping recommendations reuses saved candidates without another LLM call;
-changing trip details or group preferences requires a fresh proposal.
+**Goal:** Recover a day after a late start without missing the day's locked must-do activities.
+
+1. Open the planned multi-day trip from Scenario 1 (with Day 2 having a locked must-do and other
+   activities).
+2. In chat, tell the planner the group overslept and needs Day 2 to start in the afternoon while
+   keeping the locked must-do and moving or dropping other Day 2 stops if needed.
+3. Z3 re-solves Day 2 around the afternoon start constraint, the hotel base, and the locked
+   must-do, leaving other trip days untouched.
+4. Review the **Proposed changes** preview showing what moved or was removed, click
+   **Apply changes**, and confirm the Calendar, Map, and Schedule views update with the new
+   Day 2 routes and travel times.
+
+**Recommendation controls:** **Suggest other places** refreshes the place cards. Previously saved
+choice cards remain usable after reopening the trip while that proposal is current. Choosing or
+skipping suggestions reuses saved candidates without another LLM call; changing trip details or
+group preferences requires a fresh proposal.
 
 **Optional mock mode:** Run `node mock-server/server.js` from the repository root and
 `npm run start:mock` from `frontend` for canned API responses. This does not demonstrate
-the real LLM + Z3 scenario above.
+the real LLM + Z3 scenarios above.
 
 ## Planning behavior
 
 - The LLM returns the versioned schema in `backend/constraints.py`, never executable solver code.
-- Z3 enforces trip dates, visit windows, durations, active hours, no overlap, estimated travel
-  gaps, daily activity budget, daily activity count, must-do coverage, fixed appointments and ordering.
-  Optional activities have preference scores; hard constraints are never silently relaxed.
+- Z3 enforces trip dates, visit windows, relaxed default durations (120+ min for sights/activities,
+  90+ min for meals unless shorter windows require otherwise), active hours, no overlap, pairwise
+  travel times from the chosen hotel and between stops, daily activity budget, daily activity
+  count, must-do coverage, fixed appointments, and ordering. Optional activities have preference
+  scores; hard constraints are never silently relaxed.
+- Activities are spread across the group's active hours at clean, rounded start times. When
+  `GOOGLE_MAPS_API_KEY` is configured, real travel times come from Google Places & Routes APIs
+  and a public transit block is automatically inserted whenever walking exceeds 20 minutes.
+  Without a server-side Maps key, a fallback 30-minute travel buffer is used.
 - Existing locked stops are retained at their original times. Missing locked stops/anchors or
-  incompatible constraints produce an explanation and a follow-up question instead of a fabricated plan.
+  incompatible constraints produce an explanation, comparison card, or follow-up question instead
+  of a fabricated plan.
 - The result uses the existing frontend `Stop` schema. The normalized constraint problem and
   assumptions are saved as `trip.details.plannerConstraints` and `plannerWarnings` for later edits.
-- Calendar drag/resize checks reuse the saved constraints without an LLM call, pin the user's
-  edited times and locked stops, and minimize movement of the remaining visits. Accept/Revert uses
-  the existing preview flow. Infeasible edits show the conflict and offer undo/keep controls.
+- Time edits made in the stop details dialog reuse the saved constraints without an LLM call, pin
+  the user's edited times and locked stops, and minimize movement of the remaining visits through
+  the same **Proposed changes** (**Apply changes** / **Cancel** / **Undo**) flow.
 - Times are destination-local, without timezone offsets. This version supports 1–14 days and
   at most 40 candidate activities, with same-day visits of 15–720 minutes. Each solver phase
   has a 5-second limit. If optimization times out after feasibility is established, the feasible
   schedule is returned with a warning; optimality is not claimed.
 
-Hours, costs and travel times are **LLM estimates**, as shown in the calendar and event notes.
-Z3 establishes consistency with those estimates, not real-world availability. Prices are normalized
-to USD per person. The daily budget covers scheduled activities/food, excluding flights,
-accommodation and transport expenses not explicitly represented as activities. A uniform travel
-buffer is used; there is no live routing, booking or verified opening-hours integration. Dietary
-suitability is estimated by the LLM rather than proven by Z3. Confirm details before booking.
+Opening hours and costs (normalized to USD per person) may come from web search and can still be
+out of date; unverified values are marked as unconfirmed estimates in event notes and planning
+notes. The daily budget covers scheduled activities and meals, excluding flights, accommodation,
+and transport expenses not explicitly represented as activities. Dietary suitability is estimated
+by the LLM rather than proven by Z3. Always confirm hours, prices, and availability before booking.
 
 ## API and checks
 
@@ -209,10 +248,10 @@ Python API documentation: [Swagger UI](http://127.0.0.1:8000/docs).
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /api/health` | Server status, solver name, whether LLM settings are present (no provider call) |
+| `GET /api/health` | Server status, solver name, and whether LLM and Maps settings are present (no provider call) |
 | `GET /api/trip` | Explicit demo fixture for “Load Demo Trip” |
-| `POST /api/chat` | Conversation → extra-place choices → explicit selection → Z3 itinerary, or clarification |
-| `POST /api/itinerary/change` | Check/replan calendar edits using saved constraints |
+| `POST /api/chat` | Conversation → hotel options / extra-place choices → explicit selection → Z3 itinerary, or clarification |
+| `POST /api/itinerary/change` | Check/replan stop time edits using saved constraints |
 
 Optional response fields are omitted when absent to match frontend Zod validation. Chat conflicts
 return `status: 'gathering'` with no new itinerary; edit/input conflicts return HTTP 422 with an
