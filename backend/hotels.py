@@ -40,9 +40,9 @@ def request_context(trip: Trip, request: HotelRequest, travellers: int) -> dict:
     }
 
 
-def ask(trip: Trip, request: HotelRequest, travellers: int, level: str = 'reason') -> HotelExtraction:
+def ask(trip: Trip, request: HotelRequest, travellers: int) -> HotelExtraction:
     context = request_context(trip, request, travellers)
-    return llm.ask_json(INSTRUCTIONS + '\n' + explain.prompt_rule(level)
+    return llm.ask_json(INSTRUCTIONS + '\n' + explain.PROMPT_RULE
                         + '\nREQUEST DATA:\n' + json.dumps(context, ensure_ascii=False), HotelExtraction, web=True)
 
 

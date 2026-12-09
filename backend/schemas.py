@@ -176,7 +176,6 @@ class ChatRequest(BaseModel):
     suggestionDecision: SuggestionDecision | None = None
     hotelRequest: HotelRequest | None = None
     hotelDecision: HotelDecision | None = None
-    explanationLevel: Literal['none', 'reason', 'evidence'] = 'reason'
 
 
 class ChatResponse(BaseModel):
@@ -213,7 +212,6 @@ class ChangeRequest(BaseModel):
     diff: list[EditDiff] = Field(min_length=1, max_length=40)
     trip: Trip  # stops already include the user's drag
     groupPreferences: GroupPreferences | None = None
-    explanationLevel: Literal['none', 'reason', 'evidence'] = 'reason'
 
 
 class ChangeResponse(BaseModel):

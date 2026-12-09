@@ -507,6 +507,7 @@ def solve(trip: Trip, problem: PlanningConstraints, *, pinned: dict[str, tuple[s
         result.append(Stop(id=a.id, day=d + 1, title=a.title, start=begin.isoformat(), end=end.isoformat(),
                            place=a.place, category=a.category, locked=is_locked,
                            priceRange=f'~USD {a.costCents / 100:.2f}/person',
+                           sourceUrl=a.sourceUrl,
                            notes=' '.join(filter(None, [a.notes, 'Check hours and price with the venue.'
                                                         if leg_map else
                                                         'Check hours and price with the venue. Travel time is an estimate.']))))

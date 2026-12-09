@@ -13,6 +13,7 @@ import { HOTEL_ID, RoutesService } from '../core/routes';
 import { Stop, isAutoTransit } from '../core/models';
 import { TimeField } from '../shared/time-field';
 import { timeOf } from '../core/time';
+import { sourceName } from '../core/source';
 
 export interface StopDetailsData {
   tripId: string;
@@ -58,7 +59,9 @@ function clockMinutes(value: string): number {
             <p class="notice travel">⚠️ {{ w.message }}</p>
           }
           @if (s.notes) { <p class="notes">{{ s.notes }}</p> }
-          @if (s.sourceUrl) { <a [href]="s.sourceUrl" target="_blank" rel="noopener">View source ↗</a> }
+          @if (sourceName(s.sourceUrl); as site) {
+            <a class="source" [href]="s.sourceUrl" target="_blank" rel="noopener noreferrer">Source: {{ site }}</a>
+          }
 
           @if (isTransitBlock()) {
             <p class="notice">This public transit block is scheduled automatically when walking takes more than 20 minutes. Edit the surrounding activities to adjust the schedule.</p>
@@ -115,6 +118,7 @@ function clockMinutes(value: string): number {
     mat-dialog-content{overflow-wrap:anywhere}
     .place{font-weight:500}.address,.meta{color:#666;margin-top:4px;font-size:13px}
     .notes{white-space:pre-line;line-height:1.6;margin:16px 0}
+    .source{display:inline-block;font-size:12px;color:#3d5a80;margin:0 0 4px}
     .time-heading{font-weight:600;margin-top:24px}.time-help{font-size:13px;color:#666;margin:4px 0 16px}
     .date{width:100%}
     .times{display:flex;gap:24px;margin-bottom:16px}
@@ -135,6 +139,7 @@ export class StopDetailsDialog {
   private routesSvc = inject(RoutesService);
   private fb = inject(FormBuilder);
   readonly time = timeOf;
+  readonly sourceName = sourceName;
   readonly saving = signal(false);
   readonly error = signal<string | null>(null);
   readonly stop = computed(() => this.store.activeTripId() === this.data.tripId

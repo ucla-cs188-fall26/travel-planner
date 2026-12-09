@@ -142,7 +142,7 @@ def extract(request: ChatRequest) -> Extraction:
         'recentMessages': [m.model_dump(exclude={'id', 'createdAt'}) for m in request.recentMessages[-10:]],
     }
     schema = Extraction if request.trip.stops else InitialExtraction
-    extracted = llm.ask_json(EXTRACTION_INSTRUCTIONS + '\n' + explain.prompt_rule(request.explanationLevel)
+    extracted = llm.ask_json(EXTRACTION_INSTRUCTIONS + '\n' + explain.PROMPT_RULE
                              + '\nREQUEST DATA:\n' + json.dumps(context, ensure_ascii=False), schema, web=True)
     return _relax_extracted_durations(extracted, request.trip)
 
@@ -165,9 +165,12 @@ def proposal_context(trip: Trip, group) -> str:
     ignored = {'pendingProposal', 'plannerConstraints', 'plannerWarnings', 'acceptedSuggestionIds',
                'pendingResolution', 'pendingHotelProposal', 'hotelPreferences'}
     stops = [[s.id, s.start, s.end, s.locked] for s in trip.stops if not travel.is_auto_transit(s)]
+    details = {k: v for k, v in trip.details.items() if k not in ignored}
+    if isinstance(details.get('hotel'), dict):
+        details['hotel'] = {k: details['hotel'].get(k) for k in ('id', 'name')}
     context = {'tripId': trip.id, 'startDate': trip.startDate, 'endDate': trip.endDate,
                'anchors': trip.anchors, 'overrides': trip.overrides, 'stops': stops,
-               'details': {k: v for k, v in trip.details.items() if k not in ignored},
+               'details': details,
                'group': group.model_dump(mode='json') if group else None}
     return hashlib.sha256(json.dumps(context, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
@@ -212,26 +215,20 @@ def _prepare_choice_candidates(constraints: PlanningConstraints, trip: Trip) -> 
     return PlanningConstraints.model_validate(data) if changed else constraints
 
 
-def _level(request) -> explain.Level:
-    return getattr(request, 'explanationLevel', None) or explain.DEFAULT_LEVEL
-
-
-def _question(question: Question | None, level: explain.Level) -> Question | None:
-    if question is None or level == 'evidence':
+def _question(question: Question | None) -> Question | None:
+    if question is None:
         return question
-    return question.model_copy(update={'prompt': explain.shorten_text(question.prompt, level)})
+    return question.model_copy(update={'prompt': explain.shorten_text(question.prompt)})
 
 
 def conflict_response(exc: PlanningError, details: dict, *, raw: PlanningConstraints | None = None,
                       request: ChatRequest | None = None, stage: str = 'final') -> ChatResponse:
-    level = _level(request)
     if raw is not None and request is not None:
         built = resolution.build_comparison(exc, raw, request.trip, request.groupPreferences, stage)
         if built:
             reply, comparison, pending = built
-            reply = explain.shorten_text(reply, level, keep_bullets=True)
-            if level != 'evidence':
-                comparison = comparison.model_copy(update={'prompt': explain.shorten_text(comparison.prompt, level)})
+            reply = explain.shorten_text(reply, keep_bullets=True)
+            comparison = comparison.model_copy(update={'prompt': explain.shorten_text(comparison.prompt)})
             return ChatResponse(status='gathering', reply=reply, comparison=comparison,
                                 extracted={**details, 'pendingResolution': pending})
     reason = '\n'.join('- ' + c for c in exc.conflicts)
@@ -239,22 +236,21 @@ def conflict_response(exc: PlanningError, details: dict, *, raw: PlanningConstra
         return ChatResponse(
             status='gathering', reply='The planner could not finish checking the schedule in time.\n' + reason,
             question=_question(Question(id='planning-timeout', field='planningClarification', type='text',
-                                        prompt='Would you like to retry with fewer candidate activities?'), level),
+                                        prompt='Would you like to retry with fewer candidate activities?')),
             extracted=details,
         )
     return ChatResponse(
         status='gathering', reply='I could not create a schedule satisfying all required constraints:\n' + reason,
         question=_question(Question(id='planning-conflict', field='planningClarification', type='text',
-                                    prompt='Try fewer suggested places, or tell me which requirement you would like to adjust.'),
-                           level),
+                                    prompt='Try fewer suggested places, or tell me which requirement you would like to adjust.')),
         extracted=details,
     )
 
 
-def finish_plan(problem, stops, warnings, details, reply, level: explain.Level = explain.DEFAULT_LEVEL) -> ChatResponse:
+def finish_plan(problem, stops, warnings, details, reply) -> ChatResponse:
     stops = travel.attach_transit_summaries(stops)
-    warnings = explain.filter_warnings(warnings, level)
-    reply = explain.shorten_text(reply, level)
+    warnings = explain.filter_warnings(warnings)
+    reply = explain.shorten_text(reply)
     details.update(plannerConstraints=problem.model_dump(mode='json', exclude_none=True),
                    plannerWarnings=warnings, pendingProposal=None, pendingResolution=None)
     return ChatResponse(status='ready', reply=reply, extracted=details, itinerary=stops, warnings=warnings)
@@ -280,7 +276,7 @@ def decide_suggestions(request: ChatRequest) -> ChatResponse:
     has_existing = bool(_existing_stop_ids(request.trip))
     if has_existing and decision.action == 'skip':
         return ChatResponse(status='gathering',
-                            reply=explain.shorten_text('Got it — I kept your current itinerary unchanged.', _level(request)),
+                            reply=explain.shorten_text('Got it — I kept your current itinerary unchanged.'),
                             extracted={'pendingProposal': None, 'pendingResolution': None})
     data = proposal.constraints.model_dump(mode='json')
     data['activities'] = [a for a in data['activities'] if a['id'] not in offered or a['id'] in accepted]
@@ -308,7 +304,7 @@ def decide_suggestions(request: ChatRequest) -> ChatResponse:
         reply = 'Your itinerary is ready, including your must-dos and the places you selected.'
     else:
         reply = 'Your itinerary is ready using your existing requirements, without the suggested extras.'
-    return finish_plan(problem, stops, warnings, details, reply, _level(request))
+    return finish_plan(problem, stops, warnings, details, reply)
 
 
 def suggest_hotels(request: ChatRequest) -> ChatResponse:
@@ -316,10 +312,10 @@ def suggest_hotels(request: ChatRequest) -> ChatResponse:
     if _existing_stop_ids(trip):
         raise PlanningError(['Choose where to stay before the first itinerary is built.'])
     travellers = len(request.groupPreferences.members) if request.groupPreferences else max(len(trip.memberIds), 1)
-    extraction = hotels.ask(trip, request.hotelRequest, travellers, _level(request))
+    extraction = hotels.ask(trip, request.hotelRequest, travellers)
     cards = hotels.rank(extraction.hotels, trip, request.hotelRequest)
     proposal = HotelProposal(id=str(uuid.uuid4()), context=proposal_context(trip, request.groupPreferences), hotels=cards)
-    reply = explain.shorten_text(extraction.reply, _level(request))
+    reply = explain.shorten_text(extraction.reply)
     if any(c.overBudget or c.overTravel for c in cards):
         reply += ' Some options are over your budget or travel limit, because too few places met both.'
     return ChatResponse(status='gathering', reply=reply, hotels=cards, hotelProposalId=proposal.id,
@@ -366,9 +362,8 @@ def chat(request: ChatRequest) -> ChatResponse:
     details['pendingProposal'] = None
     details['pendingResolution'] = None
     if extraction.status == 'gathering':
-        level = _level(request)
-        return ChatResponse(status='gathering', reply=explain.shorten_text(extraction.reply, level),
-                            question=_question(extraction.question, level), extracted=details)
+        return ChatResponse(status='gathering', reply=explain.shorten_text(extraction.reply),
+                            question=_question(extraction.question), extracted=details)
     has_existing = bool(_existing_stop_ids(request.trip))
     raw_constraints = (_prepare_choice_candidates(extraction.constraints, request.trip)
                        if has_existing and extraction.offerChoices else extraction.constraints)
@@ -388,7 +383,7 @@ def chat(request: ChatRequest) -> ChatResponse:
     if wants_cards and additional_activities(problem, request.trip):
         return offer_suggestions(problem, request, details, extraction.reply)
     warnings = list(dict.fromkeys([*warnings, *travel_warnings]))
-    return finish_plan(problem, stops, warnings, details, extraction.reply, _level(request))
+    return finish_plan(problem, stops, warnings, details, extraction.reply)
 
 
 UNCONFIRMED_LABEL = re.compile(r'[\s;,.]*\b(?:opening\s+)?(hours and prices?|prices? and hours|hours|prices?)\s+(?:are\s+|is\s+)?unconfirmed\b\.?\s*$',
@@ -438,7 +433,7 @@ def offer_suggestions(problem: PlanningConstraints, request: ChatRequest, detail
                                   constraints=problem, suggestionIds=[a.id for a in extras])
     details['pendingProposal'] = proposal.model_dump(mode='json', exclude_none=True)
     suggestions = [suggestion_card(a) for a in extras]
-    return ChatResponse(status='gathering', reply=explain.shorten_text(reply, _level(request)), extracted=details,
+    return ChatResponse(status='gathering', reply=explain.shorten_text(reply), extracted=details,
                         suggestions=suggestions, proposalId=proposal.id,
                         canSkipSuggestions=bool(existing_ids) or any(a.id not in offered for a in problem.activities))
 
@@ -462,8 +457,7 @@ def resolve_pick(request: ChatRequest, pending: dict, decision: dict) -> ChatRes
         return offer_suggestions(problem, request, details,
                                  'Got it, I updated the plan with your choice. Pick any extra places you would like to add.')
     warnings = list(dict.fromkeys([*warnings, *travel_warnings]))
-    return finish_plan(problem, stops, warnings, details, 'Got it, I updated your itinerary with that choice.',
-                       _level(request))
+    return finish_plan(problem, stops, warnings, details, 'Got it, I updated your itinerary with that choice.')
 
 
 def change(request: ChangeRequest) -> ChangeResponse:
@@ -510,7 +504,7 @@ def change(request: ChangeRequest) -> ChangeResponse:
     problem = resolution.prepare(problem, request.trip, request.groupPreferences)
     stops, warnings = timed_solve('change', request.trip, problem, pinned=pinned, preserve_all=True)
     stops = travel.attach_transit_summaries(stops)
-    warnings = explain.filter_warnings(list(dict.fromkeys([*warnings, *travel_warnings])), request.explanationLevel)
+    warnings = explain.filter_warnings(list(dict.fromkeys([*warnings, *travel_warnings])))
     summary = explain.shorten_text('Kept your edited times and locked visits, then adjusted the other activities to '
-                                   'satisfy the constraints.', request.explanationLevel)
+                                   'satisfy the constraints.')
     return ChangeResponse(summary=summary, changes=stops, warnings=warnings)

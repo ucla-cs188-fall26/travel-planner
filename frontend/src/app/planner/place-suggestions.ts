@@ -1,9 +1,9 @@
-import { Component, inject, input, output, signal } from '@angular/core';
+import { Component, input, output, signal } from '@angular/core';
 import { DecimalPipe } from '@angular/common';
 import { MatButtonModule } from '@angular/material/button';
 import { MatCheckboxModule } from '@angular/material/checkbox';
 import { PlaceSuggestion } from '../core/models';
-import { ExplanationModeService } from '../core/explanation-mode';
+import { sourceName } from '../core/source';
 
 @Component({
   selector: 'app-place-suggestions',
@@ -13,7 +13,7 @@ import { ExplanationModeService } from '../core/explanation-mode';
       <div class="heading">More places to explore</div>
       <p class="intro">
         {{ editing() ? 'Choose places to add to your itinerary.' : 'Choose places to include alongside your must-dos.' }}
-        Hours and prices may be out of date, so check with each venue. Durations are estimates.
+        Hours and prices may be out of date, so check with each venue. Durations and travel times are estimates.
       </p>
       <div class="places">
         @for (place of suggestions(); track place.id) {
@@ -22,10 +22,8 @@ import { ExplanationModeService } from '../core/explanation-mode';
                           (change)="toggle(place.id, $event.checked)">{{ place.title }}</mat-checkbox>
             <div class="description">
               <div class="name">{{ place.place.name }}</div>
-              @if (explain.mode() === 'reason') {
-                <p>{{ reasonWithLabel(place) }}</p>
-              } @else if (explain.mode() === 'evidence') {
-                <p>{{ place.reason }}</p>
+              <p>{{ place.reason }}</p>
+              @if (place.verification || sourceName(place.sourceUrl)) {
                 <div class="evidence">
                   @if (place.verification) {
                     <span class="badge" [class.verified]="place.verification === 'verified'">{{ badge[place.verification] }}</span>
@@ -34,7 +32,6 @@ import { ExplanationModeService } from '../core/explanation-mode';
                     <a class="source" [href]="place.sourceUrl" target="_blank" rel="noopener noreferrer">Source: {{ site }}</a>
                   }
                 </div>
-                <div class="tradeoff">{{ tradeOff(place) }}</div>
               }
               <div class="meta">{{ place.durationMinutes }} min · ~USD {{ place.costCents / 100 | number:'1.0-2' }}/person</div>
             </div>
@@ -60,7 +57,7 @@ import { ExplanationModeService } from '../core/explanation-mode';
     .evidence{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 4px}
     .badge{font-size:11px;padding:1px 8px;border-radius:999px;background:#fdf0e1;color:#8a4b0f}
     .badge.verified{background:#e8f3ec;color:#1f5a40}
-    .source{font-size:12px;color:#3d5a80}.tradeoff{font-size:12px;color:#444;margin-bottom:2px}
+    .source{font-size:12px;color:#3d5a80}
   `],
 })
 export class PlaceSuggestions {
@@ -73,40 +70,13 @@ export class PlaceSuggestions {
   readonly skipped = output<void>();
   readonly refresh = output<void>();
   readonly selected = signal<string[]>([]);
-  readonly explain = inject(ExplanationModeService);
+  readonly sourceName = sourceName;
   readonly badge: Record<NonNullable<PlaceSuggestion['verification']>, string> = {
     verified: 'Hours and price verified',
-    hours_unconfirmed: 'Hours estimated · price verified',
-    price_unconfirmed: 'Price estimated · hours verified',
+    hours_unconfirmed: 'Hours estimated',
+    price_unconfirmed: 'Price estimated',
     unconfirmed: 'Hours and price estimated',
   };
-  private readonly label: Record<NonNullable<PlaceSuggestion['verification']>, string> = {
-    verified: '',
-    hours_unconfirmed: 'Hours unconfirmed.',
-    price_unconfirmed: 'Price unconfirmed.',
-    unconfirmed: 'Hours and price unconfirmed.',
-  };
-
-  reasonWithLabel(place: PlaceSuggestion): string {
-    const label = place.verification ? this.label[place.verification] : '';
-    return label ? `${place.reason} ${label}` : place.reason;
-  }
-
-  sourceName(url: string | null | undefined): string | null {
-    if (!url) return null;
-    try {
-      const parsed = new URL(url);
-      return /^https?:$/.test(parsed.protocol) ? parsed.hostname.replace(/^www\./, '') : null;
-    } catch { return null; }
-  }
-
-  tradeOff(place: PlaceSuggestion): string {
-    const dollars = Math.round(place.costCents / 100);
-    const cost = dollars > 0 ? `Adds about $${dollars}/person to your day` : 'Adds no cost to your day';
-    const h = Math.floor(place.durationMinutes / 60), m = place.durationMinutes % 60;
-    const time = h ? `${h} h${m ? ` ${m} min` : ''}` : `${m} min`;
-    return `${cost} · Takes about ${time}`;
-  }
 
   toggle(id: string, checked: boolean) {
     if (!this.active() || this.disabled() || !this.suggestions().some(p => p.id === id)) return;

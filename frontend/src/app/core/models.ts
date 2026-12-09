@@ -105,9 +105,6 @@ export const PlaceSuggestionSchema = z.object({
   verification: z.enum(['verified', 'hours_unconfirmed', 'price_unconfirmed', 'unconfirmed']).nullish(),
 });
 
-export const ExplanationLevelSchema = z.enum(['none', 'reason', 'evidence']);
-export type ExplanationMode = z.infer<typeof ExplanationLevelSchema>;
-
 export const HotelTravelSchema = z.object({
   anchor: z.string(), minutes: z.number().int().nonnegative(), mode: z.enum(['WALK', 'TRANSIT', 'DRIVE', 'BICYCLE']),
 });
