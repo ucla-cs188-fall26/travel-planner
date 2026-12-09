@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Travel Planner · CS 188</title>
+<title>routed · CS 188</title>
 <meta name="description" content="A group travel planner that turns competing preferences into small choices and an editable itinerary.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -102,6 +102,22 @@
 
   .todo{background:#fff6c7;outline:1px dashed #d4b400;padding:0 4px;border-radius:4px}
 
+  /* parallel prototype galleries and walkthrough notes */
+  .shots{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:16px}
+  .shots img{aspect-ratio:4/3}
+  .reaction{margin-top:16px;display:grid;gap:10px}
+  .reaction p{margin:0;font-size:15px;color:var(--soft)}
+  .reaction b{color:var(--ink)}
+  .walk h3{margin-bottom:12px}
+  .walk + .walk{margin-top:40px}
+  .expect{margin-top:14px;font-size:15px;color:var(--soft);max-width:75ch}
+  .shots img{cursor:zoom-in;transition:border-color .15s}
+  .shots img:hover,.shots img:focus-visible{border-color:var(--blue);outline:none}
+  dialog.lightbox{border:0;padding:0;background:transparent;max-width:94vw;max-height:94vh}
+  dialog.lightbox::backdrop{background:rgba(27,42,58,.85)}
+  dialog.lightbox img{max-width:94vw;max-height:88vh;width:auto;height:auto;aspect-ratio:auto;border-radius:10px;border:0;cursor:zoom-out}
+  dialog.lightbox p{margin:8px 0 0;text-align:center;color:#fff;font-size:14px}
+
   footer.site{padding:48px 0 64px;border-top:1px solid var(--line);color:var(--muted);font-size:14px}
 </style>
 </head>
@@ -109,7 +125,7 @@
 
 <nav>
   <div class="wrap">
-    <span class="brand">Travel Planner</span>
+    <span class="brand">routed</span>
     <a href="#problem">Problem</a>
     <a href="#research">Research</a>
     <a href="#sketches">Sketches</a>
@@ -134,7 +150,7 @@
 <section id="problem">
   <div class="wrap">
     <div class="eyebrow">Problem Statement</div>
-    <div class="statement">Travelers want to plan trips that satisfy the entire travel party, but struggle to prioritize competing preferences and balance an overwhelming number of options.</div>
+    <div class="statement">Travelers want to plan trips that the whole party agrees on, but struggle to prioritize competing preferences and fit an overwhelming number of options into a realistic schedule.</div>
   </div>
 </section>
 
@@ -172,7 +188,7 @@
       <blockquote>
         <span class="theme">Trade-offs</span>
         <p>Hotels and accommodations are the biggest worries for trips (finding a good one, fight between cost and time).</p>
-        <footer>Anirudh, group trip planner</footer>
+        <footer>Anirudh</footer>
       </blockquote>
       <blockquote>
         <span class="theme">Trust needs sources</span>
@@ -199,6 +215,59 @@
 <section id="prototypes">
   <div class="wrap">
     <div class="eyebrow">Parallel prototypes</div>
+    <h2>How much should the planner explain itself?</h2>
+    <p class="intro">Our interviewees trusted AI for big-picture ideas and inspiration, but not for details like current prices and travel times. We felt that explaining every decision builds that trust, but too much text is also too much. So we prototyped the planner's explanations in parallel into three different versions when it suggests a place or changes the itinerary. Each version challenges a different assumption: users want AI to just get on with it,  a short reason is enough, or more detail always builds more trust.</p>
+
+    <div class="grid" style="gap:28px">
+      <div class="card proto">
+        <h3>A · No explanation</h3>
+        <p>The planner makes suggestions and changes without saying why.</p>
+        <div class="shots">
+          <figure><img src="img/proto-n-1.png" alt="Version A, screenshot 1"></figure>
+          <figure><img src="img/proto-n-2.png" alt="Version A, screenshot 2"></figure>
+          <figure><img src="img/proto-n-3.png" alt="Version A, screenshot 3"></figure>
+        </div>
+        <div class="reaction">
+          <p><b>Person A</b> asked follow-up questions to fill in what was missing, and said she felt confused about how the AI was making its planning decisions.</p>
+          <p><b>Person B</b> accepted suggestions quickly, but explained it was because there wasn't enough information to form an opinion.</p>
+        </div>
+      </div>
+
+      <div class="card proto chosen">
+        <span class="badge">Chosen, with sources added</span>
+        <h3>B · Short reason</h3>
+        <p>Each suggestion or change comes with a brief reason, plus any warnings.</p>
+        <div class="shots">
+          <figure><img src="img/proto-r-1.png" alt="Version B, screenshot 1"></figure>
+          <figure><img src="img/proto-r-2.png" alt="Version B, screenshot 2"></figure>
+          <figure><img src="img/proto-r-3.png" alt="Version B, screenshot 3"></figure>
+        </div>
+        <div class="reaction">
+          <p><b>Both</b> read the descriptions and warnings, spending only a couple of seconds on each, and said this version made them more confident in the AI.</p>
+          <p><b>Person B</b> wanted to see where the pricing came from, to check the values were up to date.</p>
+        </div>
+      </div>
+
+      <div class="card proto">
+        <h3>C · Reason with sources</h3>
+        <p>A fuller explanation with verification status, source links and trade-offs.</p>
+        <div class="shots">
+          <figure><img src="img/proto-e-1.png" alt="Version C, screenshot 1"></figure>
+          <figure><img src="img/proto-e-2.png" alt="Version C, screenshot 2"></figure>
+          <figure><img src="img/proto-e-3.png" alt="Version C, screenshot 3"></figure>
+          <figure><img src="img/proto-e-4.png" alt="Version C, screenshot 4"></figure>
+        </div>
+        <div class="reaction">
+          <p><b>Both</b> appreciated the sources, but found the depth of information overwhelming.</p>
+          <p><b>Person A</b> had added several places after the first plan, had to scroll through all the warnings and notes, lost interest and started skimming.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="why">
+      <h3>What we built, and what comparing taught us</h3>
+      <p>We built version B and added the source links from version C, since both participants valued them. Comparing the versions showed us that users trust AI, but want it to show its work so they can check it. Building only version C would have led us to assume more explanation always builds more trust and building only version B would have hidden how much users value sources. Seeing all three showed us that verification has to be quick and easy to digest for people to both trust and use the planner.</p>
+    </div>
   </div>
 </section>
 
@@ -238,8 +307,8 @@
         <div class="does">
           <h4>How the system reflects it</h4>
           <ul>
-            <li>The group panel merges every member’s profile and lists conflicts openly (budget, pace, hours)</li>
-            <li>Trip-only overrides change the plan without editing anyone’s profile/preferences</li>
+            <li>The group panel merges every member’s profile and shows conflicts openly</li>
+            <li>Members vote on conflicting pace, activity level and hours, and anyone can set the shared budget, which shows who edited it last</li>
             <li>Anchors are locked, so no one’s must-do is moved silently</li>
             <li>Every AI change is a preview the group accepts or reverts</li>
           </ul>
@@ -260,7 +329,9 @@
   <div class="wrap">
     <div class="eyebrow">Demo</div>
     <h2>Eunice plans a Paris trip with her friends</h2>
-    <!-- Add demo video after filming -->
+    <div class="video">
+      <iframe src="https://drive.google.com/file/d/11jlPa9DjyndFpCGY7fXEkx2ePX6yRYA9/preview" title="routed demo" allow="autoplay" allowfullscreen></iframe>
+    </div>
     <p style="margin-top:16px;font-size:15px;color:var(--muted)">Code: <a href="https://github.com/ucla-cs188-fall26/travel-planner">github.com/ucla-cs188-fall26/travel-planner</a></p>
   </div>
 </section>
@@ -270,6 +341,34 @@
   <div class="wrap">
     <div class="eyebrow">Usability testing</div>
     <h2>What we learned from cognitive walkthroughs</h2>
+    <p class="intro">We ran two cognitive walkthroughs of our core scenario with potential users, noting each place they hesitated or got stuck.</p>
+
+    <div class="walk">
+      <h3>Walkthrough 1</h3>
+      <table>
+        <thead><tr><th>Where he hesitated</th><th>Why</th><th>What we changed / plan to change</th></tr></thead>
+        <tbody>
+          <tr><td>Setting up his profile</td><td>He expected the profile to be the first thing he saw, but wasn't prompted to set one up before creating a trip.</td><td>Start new users with a profile setup before their first trip.</td></tr>
+          <tr><td>Confirming an edit</td><td>After asking for a time change, the planner asked him to confirm, but the schedule already looked as if the change had been applied.</td><td>Show proposed changes with dashed borders in the schedule until they're confirmed.</td></tr>
+          <tr><td>Choosing suggested activities</td><td>He looked on the map for where the suggestions were, but couldn't find any icons for them.</td><td>Add map icons for suggested activities.</td></tr>
+          <tr><td>Accepting a change</td><td>The confirmation bubble was red, so he first thought it was an error.</td><td>Change the color of the accept button.</td></tr>
+        </tbody>
+      </table>
+      <p class="expect"><b>Did we expect these?</b> Not really. As the designers, setting up a profile first felt obvious to us, which was a good reminder that new users don't arrive with our knowledge. The visual issues (dashed borders, button color, map icons) were easy to miss because they don't break anything, but they clearly slowed him down.</p>
+    </div>
+
+    <div class="walk">
+      <h3>Walkthrough 2</h3>
+      <table>
+        <thead><tr><th>Where she hesitated</th><th>Why</th><th>What we changed / plan to change</th></tr></thead>
+        <tbody>
+          <tr><td>Changing an event's time</td><td>She accidentally set the start time after the event's end time.</td><td>Kept as is: the system caught the mistake and flagged it for her.</td></tr>
+          <tr><td>Saving her change</td><td>The save bubble was red, as if it were an error.</td><td>Change the color of the accept button.</td></tr>
+          <tr><td>Choosing hotels and activities</td><td>There were too many options to compare at once.</td><td>Test how many options to show at a time, likely in another parallel prototyping round.</td></tr>
+        </tbody>
+      </table>
+      <p class="expect"><b>Did we expect these?</b> Partly. We expected people to occasionally make mistakes with edits, which is why the system checks times and flags problems. The red button confused both participants, so it's our clearest fix.</p>
+    </div>
 
     <h3 style="margin-top:40px">What we would build next</h3>
     <div class="grid g3" style="margin-top:12px">
@@ -283,6 +382,25 @@
 <footer class="site">
   <div class="wrap">CurryRice · Venkata Siddharth Tangirala, Kim Minjun, Riley Yuan · CS 188, UCLA, Fall 2026</div>
 </footer>
+
+<dialog class="lightbox" id="lightbox" aria-label="Screenshot">
+  <img id="lightbox-img" alt="">
+  <p id="lightbox-cap">Click anywhere or press Esc to close</p>
+</dialog>
+
+<script>
+  // Open a prototype screenshot full size; click anywhere or press Esc to close
+  const box = document.getElementById('lightbox');
+  const big = document.getElementById('lightbox-img');
+  document.querySelectorAll('.shots img').forEach(img => {
+    img.tabIndex = 0;
+    img.setAttribute('role', 'button');
+    const open = () => { big.src = img.src; big.alt = img.alt; box.showModal(); };
+    img.addEventListener('click', open);
+    img.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+  });
+  box.addEventListener('click', () => box.close());
+</script>
 
 </body>
 </html>
