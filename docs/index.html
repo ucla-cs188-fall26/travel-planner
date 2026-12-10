@@ -341,7 +341,7 @@
   <div class="wrap">
     <div class="eyebrow">Usability testing</div>
     <h2>What we learned from cognitive walkthroughs</h2>
-    <p class="intro">We ran two cognitive walkthroughs of our core scenario with potential users, noting each place they hesitated or got stuck.</p>
+    <p class="intro">We ran four cognitive walkthroughs of our core scenario with potential users, noting each place they hesitated or got stuck.</p>
 
     <div class="walk">
       <h3>Walkthrough 1</h3>
@@ -368,6 +368,36 @@
         </tbody>
       </table>
       <p class="expect"><b>Did we expect these?</b> Partly. We expected people to occasionally make mistakes with edits, which is why the system checks times and flags problems. The red button confused both participants, so it's our clearest fix.</p>
+    </div>
+
+    <div class="walk">
+      <h3>Walkthrough 3</h3>
+      <table>
+        <thead><tr><th>Where they hesitated</th><th>Why</th><th>What we plan to change</th></tr></thead>
+        <tbody>
+          <tr><td>Getting oriented</td><td>They clicked back and forth between the Planner and Profile tabs to work out how the app fit together.</td><td>Guide new users from Profile setup straight to planning their first trip.</td></tr>
+          <tr><td>Pace and activity level menus</td><td>The labels alone didn't show what each level meant in practice, such as how many stops a day each pace produces.</td><td>Add short helper text to each option, for example the daily stop count for relaxed, balanced and packed.</td></tr>
+          <tr><td>Starting a plan</td><td>After creating a trip, they missed the "Suggest first itinerary" button and weren't sure how to begin.</td><td>Point new users to the "Suggest first itinerary" button once their trip is created.</td></tr>
+          <tr><td>Reviewing hotels</td><td>Prices were only rough estimates, and room details like the number of beds were missing.</td><td>Show room and bed counts, with clearer pricing notes or booking links.</td></tr>
+          <tr><td>Mid-session planning</td><td>An LLM error interrupted the flow and left them stuck.</td><td>Add stricter fallback handling so one LLM error doesn't stall the whole flow.</td></tr>
+        </tbody>
+      </table>
+      <p class="expect"><b>Did we expect these?</b> We didn't expect how unclear the pace labels and the starting point for a first plan would be to someone opening the app for the first time.</p>
+    </div>
+
+    <div class="walk">
+      <h3>Walkthrough 4</h3>
+      <table>
+        <thead><tr><th>Where she hesitated</th><th>Why</th><th>What we plan to change</th></tr></thead>
+        <tbody>
+          <tr><td>The opening screen</td><td>She wasn't sure where to click to get started.</td><td>Add a clearer first-time prompt on the opening screen.</td></tr>
+          <tr><td>Entering trip dates</td><td>Typing dates in mm/dd/yyyy format felt unfamiliar.</td><td>Replace typed dates with a calendar range picker.</td></tr>
+          <tr><td>"Max travel from hotel"</td><td>The label and layout didn't make clear what the number controlled.</td><td>Rewrite the label with a short explanation, for example that it limits travel time between the hotel and must-do stops.</td></tr>
+          <tr><td>Setting her bedtime</td><td>She wanted a bedtime past midnight (around 2:00 AM), which the same-day active hours don't allow.</td><td>Support active hours that run past midnight.</td></tr>
+          <tr><td>Dietary needs</td><td>She looked for "lactose-intolerant" and it wasn't listed.</td><td>Add "lactose-intolerant" and a field for custom dietary needs.</td></tr>
+        </tbody>
+      </table>
+      <p class="expect"><b>Did we expect these?</b> We expected our fixed list of six dietary options might miss some needs. We didn't expect the date format, the hotel travel setting or late-night bedtimes to cause friction, since those choices felt normal to us during our own testing.</p>
     </div>
 
     <h3 style="margin-top:40px">What we would build next</h3>
