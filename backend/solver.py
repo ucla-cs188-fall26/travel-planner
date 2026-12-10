@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from . import travel
 from .explain import ASSUMPTION, ESTIMATE, MUST_KNOW, tag
-from .constraints import HOTEL_ID, Hours, PlanningConstraints
+from .constraints import HOTEL_ID, Hours, PlanningConstraints, format_clock
 from .schemas import GroupPreferences, Stop, Trip
 
 ESTIMATE_NOTICE = ('Opening hours and costs (USD per person) may come from web search and can be wrong or out of date. '
@@ -65,11 +65,15 @@ def prepare_constraints(raw: PlanningConstraints, trip: Trip,
         try:
             hours = Hours.model_validate(prefs['activeHours'])
         except ValidationError as exc:
-            raise PlanningError(['Set valid active hours that start and end on the same day.']) from exc
+            raise PlanningError(['Set valid active hours (end after start, or a late-night bedtime up to 03:00 next day).']) from exc
         # LLM windows may be narrower, but cannot widen the group's availability.
+        start_min = max(raw.activeHours.start_minutes, hours.start_minutes)
+        end_min = min(raw.activeHours.end_minutes, hours.end_minutes)
+        if start_min >= end_min:
+            raise PlanningError(['Planning constraints conflict with the group active hours or daily activity limit.'])
         data['activeHours'] = {
-            'start': max(raw.activeHours.start, hours.start),
-            'end': min(raw.activeHours.end, hours.end),
+            'start': format_clock(start_min),
+            'end': format_clock(end_min),
         }
     if prefs.get('budgetPerDay') is not None:
         try:
@@ -143,7 +147,7 @@ def _spread_schedules(dates: list[date], problem: PlanningConstraints, pinned: d
                       old: dict[str, Stop] | None = None) -> dict[int, int]:
     activities = problem.activities
     ids = {a.id: i for i, a in enumerate(activities)}
-    open_at, close_at = minutes(problem.activeHours.start), minutes(problem.activeHours.end)
+    open_at, close_at = problem.activeHours.start_minutes, problem.activeHours.end_minutes
     before_edges = [(ids[e.beforeId], ids[e.afterId], e.gapMinutes) for e in problem.before]
     before_pair = {(u, v): max(g, 0) for u, v, g in before_edges}
     old_pos: dict[str, tuple[int, int]] = {}
@@ -316,14 +320,14 @@ def solve(trip: Trip, problem: PlanningConstraints, *, pinned: dict[str, tuple[s
                           s >= minutes(w.start), s + a.durationMinutes <= minutes(w.end)) for w in a.windows]
         require(z3.Implies(visit, z3.Or(*allowed)), f'Opening/visit windows for "{a.title}".',
                 type='window', activity=a.id)
-        open_at, close_at = minutes(problem.activeHours.start), minutes(problem.activeHours.end)
+        open_at, close_at = problem.activeHours.start_minutes, problem.activeHours.end_minutes
         if must_do(a) or a.id in pinned:
             early = z3.If(s < open_at, open_at - s, 0)
             late = z3.If(s + a.durationMinutes > close_at, s + a.durationMinutes - close_at, 0)
             hour_breaks.append((i, z3.If(visit, early + late, 0)))
         else:
             require(z3.Implies(visit, z3.And(s >= open_at, s + a.durationMinutes <= close_at)),
-                    f'Active hours for "{a.title}" ({problem.activeHours.start}–{problem.activeHours.end}).',
+                    f'Active hours for "{a.title}" ({problem.activeHours.label()}).',
                     type='hours', activity=a.id)
         fixed = a.fixedStart
         if a.id in pinned:
@@ -372,7 +376,7 @@ def solve(trip: Trip, problem: PlanningConstraints, *, pinned: dict[str, tuple[s
             budget_breaks.append((dt, over))
     if problem.startsFromHotel:
         hotel_out, hotel_back = _hotel_minutes(problem)
-        open_at, close_at = minutes(problem.activeHours.start), minutes(problem.activeHours.end)
+        open_at, close_at = problem.activeHours.start_minutes, problem.activeHours.end_minutes
         for i, a in enumerate(activities):
             if must_do(a) or a.id in pinned:
                 continue
@@ -384,8 +388,9 @@ def solve(trip: Trip, problem: PlanningConstraints, *, pinned: dict[str, tuple[s
             require(z3.Implies(selected[i], z3.Or(start[i] >= open_at + out, *earlier)),
                     f'Travel from the hotel to "{a.title}" (~{out} min) after {problem.activeHours.start}.',
                     type='hotel', activity=a.id)
+            end_label = f'{problem.activeHours.end} (next day)' if problem.activeHours.ends_next_day else problem.activeHours.end
             require(z3.Implies(selected[i], z3.Or(start[i] + a.durationMinutes + back <= close_at, *later)),
-                    f'Travel from "{a.title}" back to the hotel (~{back} min) before {problem.activeHours.end}.',
+                    f'Travel from "{a.title}" back to the hotel (~{back} min) before {end_label}.',
                     type='hotel', activity=a.id)
     for anchor_index, name in enumerate(trip.anchors):
         require(z3.Or(*[selected[i] for i, a in enumerate(activities) if anchor_index in a.anchorIndices]),
@@ -474,7 +479,7 @@ def solve(trip: Trip, problem: PlanningConstraints, *, pinned: dict[str, tuple[s
     for i, outside in hour_breaks:
         if model.eval(outside, model_completion=True).as_long() > 0:
             warnings.append(tag(f'"{activities[i].title}" falls outside your usual hours '
-                                f'({problem.activeHours.start}–{problem.activeHours.end}) because it is a must-do.', MUST_KNOW))
+                                f'({problem.activeHours.label()}) because it is a must-do.', MUST_KNOW))
     for dt, over in budget_breaks:
         cents = model.eval(over, model_completion=True).as_long()
         if cents > 0:

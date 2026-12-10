@@ -1,12 +1,10 @@
 import { GroupPreferences, Preferences } from './models';
+import { activeHoursRange, minutesToClock } from './time';
 
 type Member = { uid: string; name: string; preferences: Partial<Preferences> };
 
 const PACE_ORDER = ['relaxed', 'balanced', 'packed'] as const;
 const LEVEL_ORDER = ['low', 'medium', 'high'] as const;
-
-const toMin = (t: string) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; }; 
-const fromMin = (n: number) => `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`;
 
 // Picks the most conservative value present, so nobody gets overworked
 function mostConservative<T extends string>(values: (T | undefined)[], order: readonly T[]): T | undefined {
@@ -31,14 +29,19 @@ export function mergeGroupPreferences(members: Member[], overrides: Partial<Pref
     conflicts.push({ field: 'budgetPerDay', message: `Budgets range $${budgetPerDay}–$${Math.max(...budgets)}/day; using ${low.name}'s $${budgetPerDay}.` });
   }
 
-  // Active hours: the overlap everyone is awake for
+  // Active hours: the overlap everyone is awake for (supporting late-night bedtimes up to 03:00 next day)
   const hours = prefs.map(p => p.activeHours).filter((h): h is { start: string; end: string } => !!h);
   let activeHours: Preferences['activeHours'];
   if (hours.length) {
-    const start = Math.max(...hours.map(h => toMin(h.start)));
-    const end = Math.min(...hours.map(h => toMin(h.end)));
-    if (start < end) activeHours = { start: fromMin(start), end: fromMin(end) };
-    else conflicts.push({ field: 'activeHours', message: 'Members\' active hours don\'t overlap.' });
+    const ranges = hours.map(activeHoursRange);
+    if (ranges.every((r): r is NonNullable<typeof r> => r !== null)) {
+      const start = Math.max(...ranges.map(r => r.start));
+      const end = Math.min(...ranges.map(r => r.end));
+      if (start < end) activeHours = { start: minutesToClock(start), end: minutesToClock(end) };
+      else conflicts.push({ field: 'activeHours', message: 'Members\' active hours don\'t overlap.' });
+    } else {
+      conflicts.push({ field: 'activeHours', message: 'One or more members have invalid active hours.' });
+    }
   }
 
   // Interests: ordered by how many members share them

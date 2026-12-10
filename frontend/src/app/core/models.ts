@@ -1,7 +1,16 @@
 import { z } from 'zod';
+import { isValidActiveHours } from './time';
 
 // Destination-local time with no timezone
 const LocalDateTime = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/);
+const ClockTime = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
+
+export const ActiveHoursSchema = z.object({
+  start: ClockTime,
+  end: ClockTime,
+}).refine(h => isValidActiveHours(h.start, h.end), {
+  message: 'Bedtime must be after wake-up time, or between 12:00 AM and 3:00 AM (next day).',
+});
 
 //Real world location tagged with a stop
 export const PlaceSchema = z.object({
@@ -43,7 +52,7 @@ export const StopSchema = z.object({
 //saved travel preferences of user in profile
 export const PreferencesSchema = z.object({
   budgetPerDay: z.number().optional(),
-  activeHours: z.object({ start: z.string(), end: z.string() }).optional(), 
+  activeHours: ActiveHoursSchema.optional(),
   interests: z.array(z.string()).default([]),
   dietary: z.array(z.string()).default([]),
   activityLevel: z.enum(['low', 'medium', 'high']).optional(),
@@ -51,6 +60,24 @@ export const PreferencesSchema = z.object({
   hotelBudgetPerNight: z.number().optional(),
   maxTravelMinutes: z.number().int().optional(),
 });
+
+// Returns true if the user has explicitly saved Profile preferences (backward compatible with older accounts)
+export function hasSavedPreferences(userDoc: Record<string, unknown> | null | undefined): boolean {
+  if (!userDoc) return false;
+  if (userDoc['preferencesSaved'] === true) return true;
+  const p = userDoc['preferences'] as Partial<Preferences> | undefined;
+  if (!p) return false;
+  return !!(
+    p.activeHours
+    || p.pace
+    || p.activityLevel
+    || p.budgetPerDay != null
+    || p.hotelBudgetPerNight != null
+    || p.maxTravelMinutes != null
+    || (p.interests?.length ?? 0) > 0
+    || (p.dietary?.length ?? 0) > 0
+  );
+}
 
 //entire trip layout
 export const TripSchema = z.object({

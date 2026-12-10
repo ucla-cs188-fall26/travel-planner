@@ -40,7 +40,10 @@ describe('Activity details and time editing', () => {
     expect(el.textContent).toContain('Paris, France');
     expect(el.textContent).toContain('Prices are estimates.');
     expect(el.querySelector<HTMLInputElement>('input[type="date"]')?.value).toBe('2026-11-20');
-    expect([...el.querySelectorAll<HTMLInputElement>('input[type="time"]')].map(i => i.value)).toEqual(['11:00', '12:00']);
+    const timeFields = [...el.querySelectorAll('app-time-field')];
+    expect(timeFields).toHaveLength(2);
+    expect([...timeFields[0].querySelectorAll<HTMLInputElement>('input')].map(i => i.value)).toEqual(['11', '00']);
+    expect([...timeFields[1].querySelectorAll<HTMLInputElement>('input')].map(i => i.value)).toEqual(['12', '00']);
   });
 
   it('saves destination-local times, updates the day and checks the change with the solver', async () => {

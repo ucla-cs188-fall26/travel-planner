@@ -5,7 +5,7 @@ import { TripRepo } from './trip-repo';
 import { AuthService } from './auth';
 import { mergeGroupPreferences } from './group-prefs';
 import { Preferences } from './models';
-import { to12h } from './time';
+import { formatActiveHours } from './time';
 
 export type VoteField = 'pace' | 'activityLevel' | 'activeHours';
 const FIELDS: VoteField[] = ['pace', 'activityLevel', 'activeHours'];
@@ -27,7 +27,7 @@ export interface Poll {
 
 // Label shown on each option
 function label(field: VoteField, v: any): string {
-  if (field === 'activeHours') return `${to12h(v.start)} – ${to12h(v.end)}`;
+  if (field === 'activeHours') return formatActiveHours(v);
   return String(v).charAt(0).toUpperCase() + String(v).slice(1);
 }
 

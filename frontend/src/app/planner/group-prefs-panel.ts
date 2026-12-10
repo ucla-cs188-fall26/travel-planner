@@ -3,7 +3,7 @@ import { TripStore } from '../core/trip-store';
 import { TripRepo } from '../core/trip-repo';
 import { AuthService } from '../core/auth';
 import { mergeGroupPreferences } from '../core/group-prefs';
-import { to12h } from '../core/time';
+import { formatActiveHours } from '../core/time';
 import { VoteField, VoteService } from '../core/votes';
 
 // Compact group summary under the trip title; expands to merged preferences, the shared budget,
@@ -32,7 +32,7 @@ import { VoteField, VoteService } from '../core/votes';
         @if (open()) {
           <div class="body">
             <dl class="merged">
-              <div><dt>Active hours</dt><dd>{{ g.merged.activeHours ? timeTo12H(g.merged.activeHours.start) + ' – ' + timeTo12H(g.merged.activeHours.end) : '—' }}</dd></div>
+              <div><dt>Active hours</dt><dd>{{ g.merged.activeHours ? formatHours(g.merged.activeHours) : '—' }}</dd></div>
               <div><dt>Pace</dt><dd>{{ g.merged.pace ?? '—' }}</dd></div>
               <div><dt>Dietary</dt><dd>{{ g.merged.dietary.join(', ') || 'None' }}</dd></div>
               <div class="wide"><dt>Shared interests</dt><dd>{{ sharedInterests().join(', ') || 'None in common' }}</dd></div>
@@ -152,7 +152,7 @@ export class GroupPrefsPanel {
   private auth = inject(AuthService);
   open = signal(false);
   err = signal<string | null>(null);
-  readonly timeTo12H = to12h;
+  readonly formatHours = formatActiveHours;
 
   // Short preference summary shown in the collapsed header
   summary = computed(() => {

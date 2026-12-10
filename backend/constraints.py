@@ -7,6 +7,30 @@ from .schemas import HotelSuggestion, Place, Question
 
 CLOCK = r'^(?:[01]\d|2[0-3]):[0-5]\d$'
 HOTEL_ID = 'hotel'
+LATE_NIGHT_END_MINUTES = 180        # Late-night bedtimes up to 03:00 next day
+LATE_NIGHT_MIN_START_MINUTES = 240  # Wake-up at or after 04:00 when bedtime wraps past midnight
+
+
+def clock_minutes(clock: str) -> int:
+    h, m = clock.split(':')
+    return int(h) * 60 + int(m)
+
+
+def format_clock(total_minutes: int) -> str:
+    wrapped = total_minutes % 1440
+    return f'{wrapped // 60:02d}:{wrapped % 60:02d}'
+
+
+def active_hours_bounds(start: str, end: str) -> tuple[int, int]:
+    start_min, end_min = clock_minutes(start), clock_minutes(end)
+    if end_min <= start_min:
+        if end_min <= LATE_NIGHT_END_MINUTES and start_min >= LATE_NIGHT_MIN_START_MINUTES:
+            end_min += 1440
+        else:
+            raise ValueError(
+                'Active hours must end after they start, or use a late-night bedtime up to 03:00 next day.'
+            )
+    return start_min, end_min
 
 
 class ConstraintModel(BaseModel):
@@ -19,9 +43,24 @@ class Hours(ConstraintModel):
 
     @model_validator(mode='after')
     def ordered(self):
-        if self.end <= self.start:
-            raise ValueError('Active hours must end after they start on the same day.')
+        active_hours_bounds(self.start, self.end)
         return self
+
+    @property
+    def start_minutes(self) -> int:
+        return clock_minutes(self.start)
+
+    @property
+    def end_minutes(self) -> int:
+        return active_hours_bounds(self.start, self.end)[1]
+
+    @property
+    def ends_next_day(self) -> bool:
+        return self.end_minutes >= 1440
+
+    def label(self) -> str:
+        suffix = ' (next day)' if self.ends_next_day else ''
+        return f'{self.start}–{self.end}{suffix}'
 
 
 class VisitWindow(ConstraintModel):

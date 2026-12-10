@@ -5,7 +5,7 @@ import { getDoc, Firestore, collection, collectionData, doc, addDoc, setDoc, upd
 import { Subscription } from 'rxjs';
 import { AuthService } from './auth';
 import { TripStore } from './trip-store';
-import { Preferences, ChatMessage, Trip, TripSchema } from './models';
+import { Preferences, ChatMessage, Trip, TripSchema, hasSavedPreferences } from './models';
 import { mergeGroupPreferences } from './group-prefs';
 
 // Input from the new-trip dialog
@@ -27,7 +27,12 @@ export class TripRepo {
     effect(() => {
       const uid = this.auth.user()?.uid;
       this.tripsSub?.unsubscribe();
-      if (!uid) { this.store.setTrips([]); return; }
+      if (!uid) {
+        this.store.setTrips([]);
+        this.store.profileSaved.set(null);
+        return;
+      }
+      void this.refreshProfileStatus(uid);
       const q = query(collection(this.db, 'trips'), where('memberIds', 'array-contains', uid));
       this.tripsSub = collectionData(q, { idField: 'id' }).subscribe(rows => {
         const trips = rows.flatMap(r => { //Skip any that fails validation
@@ -136,6 +141,19 @@ export class TripRepo {
     if (!clean.length) return [];
     const snap = await getDocs(query(collection(this.db, 'users'), where('email', 'in', clean.slice(0, 30))));
     return snap.docs.map(d => d.id);
+  }
+
+  // Check whether the current user has saved Profile preferences yet
+  async refreshProfileStatus(uid = this.auth.user()?.uid) {
+    if (!uid) { this.store.profileSaved.set(null); return; }
+    try {
+      const snap = await getDoc(doc(this.db, 'users', uid));
+      if (this.auth.user()?.uid === uid) {
+        this.store.profileSaved.set(hasSavedPreferences(snap.data()));
+      }
+    } catch {
+      // Leave profileSaved unchanged if offline or unreadable
+    }
   }
 
   private requireUid(): string {

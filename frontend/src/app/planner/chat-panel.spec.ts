@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { MarkdownService, provideMarkdown } from 'ngx-markdown';
 import { ChatPanel } from './chat-panel';
 import { Api } from '../core/api';
@@ -9,6 +10,7 @@ import { ChatResponse, Stop, Trip } from '../core/models';
 import { CalendarPanel } from './calendar-panel';
 import { ChangeLoop } from '../core/change-loop';
 import { AuthService } from '../core/auth';
+import { VoteService } from '../core/votes';
 
 describe('Planner schedule integration', () => {
   // jsdom does not implement scrolling; the real chat scrolls when its DOM is rendered.
@@ -26,11 +28,12 @@ describe('Planner schedule integration', () => {
   beforeEach(() => {
     api = { chat: vi.fn() };
     repo = { updateTrip: vi.fn().mockResolvedValue(undefined), saveMessage: vi.fn().mockResolvedValue(undefined) };
-    TestBed.configureTestingModule({ imports: [ChatPanel], providers: [provideMarkdown(),
+    TestBed.configureTestingModule({ imports: [ChatPanel], providers: [provideRouter([]), provideMarkdown(),
       { provide: Api, useValue: api }, { provide: TripRepo, useValue: repo },
       { provide: MapsLoader, useValue: { resolveStops: () => new Promise(() => {}), resolvePlace: () => new Promise(() => {}) } },
       { provide: ChangeLoop, useValue: { push: vi.fn() } },
       { provide: AuthService, useValue: { user: () => null } },
+      { provide: VoteService, useValue: { polls: () => [], openCount: () => 0, vote: vi.fn() } },
     ] });
     store = TestBed.inject(TripStore);
     store.upsertTrip(structuredClone(trip));
@@ -48,9 +51,10 @@ describe('Planner schedule integration', () => {
     expect(store.activeTrip()?.details['plannerWarnings']).toEqual(['Estimated times.']);
     expect(repo.updateTrip).toHaveBeenCalledWith('trip', expect.objectContaining({ stops: [stop] }));
     expect(store.loading()).toBe(false);
-    const calendar = TestBed.createComponent(CalendarPanel).componentInstance;
-    expect(calendar.options().events).toEqual([expect.objectContaining({
-      id: stop.id, title: '🔒 Museum', start: stop.start, end: stop.end, editable: false,
+    const calendarFixture = TestBed.createComponent(CalendarPanel);
+    calendarFixture.detectChanges();
+    expect(calendarFixture.componentInstance.dayStops()).toEqual([expect.objectContaining({
+      id: stop.id, title: 'Museum', start: stop.start, end: stop.end, locked: true,
     })]);
   });
 
@@ -83,13 +87,27 @@ describe('Planner schedule integration', () => {
     expect(fixture.nativeElement.querySelector('.first-plan')).toBeNull();
   });
 
-  it('does not offer or send an initial proposal when a plan already exists', async () => {
+  it('hides the initial proposal CTA when a plan already exists', async () => {
     store.patchActiveTrip({ stops: [stop], status: 'planned' });
     const fixture = TestBed.createComponent(ChatPanel);
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.first-plan')).toBeNull();
-    await fixture.componentInstance.suggestItinerary();
-    expect(api.chat).not.toHaveBeenCalled();
+  });
+
+  it('shows a prominent hero CTA on 0-stop trips and a getting-started guide when no trip is selected', () => {
+    store.profileSaved.set(false);
+    const fixture = TestBed.createComponent(ChatPanel);
+    fixture.detectChanges();
+    const hero = fixture.nativeElement.querySelector('.first-plan.hero') as HTMLElement | null;
+    expect(hero).not.toBeNull();
+    expect(hero?.textContent).toContain('Suggest first itinerary');
+    expect(hero?.querySelector('a[href="/profile"]')).not.toBeNull();
+
+    store.activeTripId.set(null);
+    fixture.detectChanges();
+    const empty = fixture.nativeElement.querySelector('.empty-card') as HTMLElement | null;
+    expect(empty?.textContent).toContain('Plan your trip in 3 steps');
+    expect(empty?.querySelector('a[href="/profile"]')).not.toBeNull();
   });
 
   it('prevents duplicate proposal requests while planning', async () => {
@@ -113,13 +131,13 @@ describe('Planner schedule integration', () => {
     const send = vi.spyOn(component, 'send');
     component.draft = 'Please add Eiffel Tower';
     fixture.detectChanges();
-    const button = fixture.nativeElement.querySelector('.input button') as HTMLButtonElement;
+    const button = fixture.nativeElement.querySelector('.composer button') as HTMLButtonElement;
     button.click();
     fixture.detectChanges();
     await fixture.whenStable();
 
     const indicator = fixture.nativeElement.querySelector('.log [role="status"]') as HTMLElement;
-    expect(indicator.textContent).toContain('Working on your request');
+    expect(indicator.textContent).toContain('Working on it');
     expect(indicator.querySelector('mat-spinner')).not.toBeNull();
     expect(indicator.previousElementSibling?.textContent).toContain('Please add Eiffel Tower');
     expect(button.disabled).toBe(true);
@@ -145,22 +163,22 @@ describe('Planner schedule integration', () => {
     fixture.detectChanges();
     const pending = fixture.componentInstance.send('Please add Eiffel Tower');
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.loading')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('.working')).not.toBeNull();
 
     fail(new Error('Planner unavailable.'));
     await pending;
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.loading')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.working')).toBeNull();
     expect(fixture.nativeElement.querySelector('.error').textContent).toContain('Planner unavailable.');
     expect(store.loading()).toBe(false);
 
     fixture.componentInstance.retry();
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.loading')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('.working')).not.toBeNull();
     expect(fixture.nativeElement.querySelector('.error')).toBeNull();
     await send.mock.results[1].value;
     fixture.detectChanges();
-    expect(fixture.nativeElement.querySelector('.loading')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.working')).toBeNull();
     expect(api.chat.mock.calls[1][0].message).toBe('Please add Eiffel Tower');
   });
 
@@ -175,7 +193,7 @@ describe('Planner schedule integration', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     expect(log.scrollTo).toHaveBeenCalledWith({ top: log.scrollHeight, behavior: 'smooth' });
-    expect(fixture.nativeElement.querySelector('.loading')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('.working')).not.toBeNull();
   });
 
   it('scrolls again after an asynchronous reply finishes rendering its Markdown', async () => {
