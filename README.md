@@ -44,9 +44,10 @@ Browser → Firebase Auth / Firestore and Google Maps / Places / Routes
   (no HTTP Referer restriction) with **Places API (New)** and **Routes API** enabled for
   `backend/.env`. Without it, the backend falls back to a fixed 30-minute travel buffer.
 
-Use the team's configured Firebase/Google Maps project if you have access. Configuration
-files and API credentials are not included in the repository; obtain them from the team
-or configure your own services before running the full scenario.
+**Graders:** API keys and configuration for our team's project are in a restricted Google Doc
+linked in our BruinLearn submission PDF (shared with course staff). Paste its contents into the
+files named in steps 2 and 3, and skip the prerequisites above that ask for your own API keys,
+Firebase project, or Maps setup. Credentials are never committed to this repository.
 
 ```sh
 git clone https://github.com/ucla-cs188-fall26/travel-planner.git
