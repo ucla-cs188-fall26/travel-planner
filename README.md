@@ -59,15 +59,17 @@ From the repository root:
 
 **macOS / Linux**
 
+Check your version first with `python3 --version`. If it's below 3.11, install 3.11+ from python.org.
+
 ```sh
-python3 -m venv backend/.venv
+python3.11 -m venv backend/.venv
 backend/.venv/bin/python -m pip install -r backend/requirements.txt
 ```
 
 **Windows**
 
 ```bat
-py -3 -m venv backend\.venv
+py -3.11 -m venv backend\.venv
 backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 ```
 
@@ -176,9 +178,10 @@ agrees on, with explicit user approval for hotels, suggested places, and schedul
 6. The backend converts the merged preferences, chosen hotel, must-dos, and selected places into
    constraints and runs Z3 using real travel times from Google Places & Routes APIs. Inspect the
    generated itinerary across:
-   - **Calendar** (Month and Day views, with must-dos locked and automatic transit blocks when
-     walking exceeds 20 minutes).
-   - **Map** (hotel `H` pin, numbered stop pins, street routes, day filter, and Walk/Transit,
+   - **Calendar** panel on the **Planner** page (Month and Day views, with must-dos locked and
+     automatic transit blocks when walking exceeds 20 minutes).
+   - **Map** panel on the **Planner** page (hotel `H` pin, numbered stop pins, street routes, day
+     filter, and Walk / Transit,
      Drive, or Bike travel modes).
    - **Schedule** tab (week view of time blocks with travel times between stops and shaded
      off-hours).
@@ -247,7 +250,7 @@ Python API documentation: [Swagger UI](http://127.0.0.1:8000/docs).
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /api/health` | Server status, solver name, and whether LLM and Maps settings are present (no provider call) |
-| `GET /api/trip` | Explicit demo fixture for “Load Demo Trip” |
+| `GET /api/trip` | Demo trip fixture (not used in the main UI) |
 | `POST /api/chat` | Conversation → hotel options / extra-place choices → explicit selection → Z3 itinerary, or clarification |
 | `POST /api/itinerary/change` | Check/replan stop time edits using saved constraints |
 
